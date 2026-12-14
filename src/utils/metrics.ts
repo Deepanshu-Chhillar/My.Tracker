@@ -207,34 +207,34 @@ export const CATEGORY_COLORS: Record<
   { badge: string; dot: string; border: string; hex: string }
 > = {
   AI: {
-    badge: 'bg-sky-500/10 text-sky-300 border-sky-500/25',
-    dot: 'bg-sky-400',
-    border: 'border-l-sky-400',
-    hex: '#38bdf8',
+    badge: 'bg-[#c8ff4d]/12 text-[#c8ff4d] border-[#c8ff4d]/30',
+    dot: 'bg-[#c8ff4d]',
+    border: 'border-l-[#c8ff4d]',
+    hex: '#c8ff4d',
   },
   ML: {
-    badge: 'bg-amber-500/10 text-amber-300 border-amber-500/25',
+    badge: 'bg-[#60b0d6]/12 text-[#60b0d6] border-[#60b0d6]/30',
+    dot: 'bg-[#60b0d6]',
+    border: 'border-l-[#60b0d6]',
+    hex: '#60b0d6',
+  },
+  DSA: {
+    badge: 'bg-[#8fc22f]/14 text-[#b4e84c] border-[#8fc22f]/35',
+    dot: 'bg-[#8fc22f]',
+    border: 'border-l-[#8fc22f]',
+    hex: '#8fc22f',
+  },
+  Mathematics: {
+    badge: 'bg-white/[0.06] text-[#eef1ea]/80 border-white/15',
+    dot: 'bg-[#eef1ea]/75',
+    border: 'border-l-[#eef1ea]/70',
+    hex: '#eef1ea',
+  },
+  SoPY: {
+    badge: 'bg-amber-400/12 text-amber-300 border-amber-400/30',
     dot: 'bg-amber-400',
     border: 'border-l-amber-400',
     hex: '#fbbf24',
-  },
-  DSA: {
-    badge: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25',
-    dot: 'bg-emerald-400',
-    border: 'border-l-emerald-400',
-    hex: '#34d399',
-  },
-  Mathematics: {
-    badge: 'bg-zinc-500/15 text-zinc-200 border-zinc-400/30',
-    dot: 'bg-zinc-300',
-    border: 'border-l-zinc-300',
-    hex: '#d4d4d8',
-  },
-  SoPY: {
-    badge: 'bg-rose-500/10 text-rose-300 border-rose-500/25',
-    dot: 'bg-rose-400',
-    border: 'border-l-rose-400',
-    hex: '#fb7185',
   },
 };
 
