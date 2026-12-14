@@ -8,6 +8,9 @@ export type NavSection =
   | 'planner'
   | 'resources'
   | 'analytics'
+  | 'reports'
+  | 'preferences'
+  | 'data'
   | 'settings';
 
 export type TopicStatus = 'Not Started' | 'Learning' | 'Practising' | 'Completed';

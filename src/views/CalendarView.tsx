@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -21,8 +20,9 @@ import {
 import {
   EmptyState,
   Modal,
-  Panel,
-  SectionHeader,
+  ProgressBar,
+  SegmentedTabs,
+  btnDangerClass,
   btnPrimaryClass,
   btnSecondaryClass,
   inputClass,
@@ -39,18 +39,27 @@ const EVENT_KINDS: CalendarEventKind[] = [
 ];
 
 export const CalendarView: React.FC = () => {
-  const { state, addCalendarEvent, updateCalendarEvent, deleteCalendarEvent } = useApp();
+  const { state, addCalendarEvent, updateCalendarEvent, deleteCalendarEvent, navigate, notify } =
+    useApp();
   const today = getTodayStr();
 
-  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day'>('month');
+  const [viewMode, setViewMode] = useState<'month' | 'week'>('month');
   const [cursorDate, setCursorDate] = useState(today);
+  const [selectedDate, setSelectedDate] = useState(today);
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [dragEventId, setDragEventId] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
 
-  // Form state
+  // Quick inline scheduler in right panel
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickCat, setQuickCat] = useState<LearningCategory>('AI');
+  const [quickKind, setQuickKind] = useState<CalendarEventKind>('Study Session');
+  const [quickTime, setQuickTime] = useState('18:00');
+  const [quickMins, setQuickMins] = useState(60);
+
+  // Modal fields
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(today);
   const [startTime, setStartTime] = useState('18:00');
@@ -59,7 +68,7 @@ export const CalendarView: React.FC = () => {
   const [kind, setKind] = useState<CalendarEventKind>('Study Session');
   const [notes, setNotes] = useState('');
 
-  const openCreate = (defaultDate = cursorDate) => {
+  const openCreate = (defaultDate = selectedDate) => {
     setEditingEvent(null);
     setTitle('');
     setDate(defaultDate);
@@ -96,6 +105,7 @@ export const CalendarView: React.FC = () => {
         kind,
         notes,
       });
+      notify('Updated calendar event.');
     } else {
       addCalendarEvent({
         title: title.trim(),
@@ -107,8 +117,27 @@ export const CalendarView: React.FC = () => {
         completed: false,
         notes,
       });
+      setSelectedDate(date);
+      notify('Scheduled calendar event.');
     }
     setModalOpen(false);
+  };
+
+  const handleQuickSchedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickTitle.trim()) return;
+    addCalendarEvent({
+      title: quickTitle.trim(),
+      date: selectedDate,
+      startTime: quickTime || undefined,
+      durationMinutes: Math.max(0, Number(quickMins) || 0),
+      category: quickCat,
+      kind: quickKind,
+      completed: false,
+      notes: '',
+    });
+    setQuickTitle('');
+    notify(`Scheduled on ${formatMonthDay(selectedDate)}.`);
   };
 
   const filteredEvents = useMemo(
@@ -132,15 +161,19 @@ export const CalendarView: React.FC = () => {
     return map;
   }, [filteredEvents]);
 
+  const selectedDayEvents = eventsByDate.get(selectedDate) ?? [];
+  const plannedDayMins = selectedDayEvents.reduce((acc, ev) => acc + ev.durationMinutes, 0);
+  const completedDayMins = selectedDayEvents
+    .filter((ev) => ev.completed)
+    .reduce((acc, ev) => acc + ev.durationMinutes, 0);
+
   const [cy, cm] = cursorDate.split('-').map(Number);
   const monthGrid = getMonthGridDays(cy, cm - 1);
   const weekStart = getStartOfWeek(cursorDate);
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
 
   const stepCursor = (dir: -1 | 1) => {
-    if (viewMode === 'day') {
-      setCursorDate(addDays(cursorDate, dir));
-    } else if (viewMode === 'week') {
+    if (viewMode === 'week') {
       setCursorDate(addDays(cursorDate, dir * 7));
     } else {
       const dt = new Date(cy, cm - 1 + dir, 1);
@@ -151,57 +184,39 @@ export const CalendarView: React.FC = () => {
   };
 
   const headerLabel = useMemo(() => {
-    if (viewMode === 'day') return formatShortDate(cursorDate);
     if (viewMode === 'week') return `${formatMonthDay(weekDays[0])} – ${formatMonthDay(weekDays[6])}`;
     const dt = new Date(cy, cm - 1, 1);
     return dt.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  }, [viewMode, cursorDate, cy, cm, weekDays]);
+  }, [viewMode, cy, cm, weekDays]);
 
   return (
-    <div className="space-y-5">
-      <SectionHeader
-        title="Study Calendar & Deadlines"
-        subtitle="Schedule study blocks, DSA sessions, SoPY sprints, task deadlines, and B.Tech exams."
-        actions={
-          <button type="button" onClick={() => openCreate(cursorDate)} className={btnPrimaryClass}>
-            <Plus className="w-3.5 h-3.5" />
-            Add Event
-          </button>
-        }
-      />
-
-      {/* Controls Bar */}
-      <Panel className="p-3.5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md bg-[#0b0d10] border border-[#232834] p-0.5">
-            {(['month', 'week', 'day'] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setViewMode(mode)}
-                className={`px-3 py-1 rounded text-xs font-medium capitalize cursor-pointer ${
-                  viewMode === mode
-                    ? 'bg-[#1d222c] text-[#e6edf3]'
-                    : 'text-[#9aa4b2] hover:text-[#e6edf3]'
-                }`}
-              >
-                {mode === 'day' ? 'Daily Agenda' : mode}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-1 ml-1">
+    <div className="flex-1 flex flex-col min-h-0">
+      {/* Top Bar */}
+      <div className="px-5 sm:px-6 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-main)] flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex flex-wrap items-center gap-3">
+          <SegmentedTabs
+            value={viewMode}
+            onChange={(v) => setViewMode(v as typeof viewMode)}
+            items={[
+              { id: 'month', label: 'Month' },
+              { id: 'week', label: 'Week' },
+            ]}
+          />
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => stepCursor(-1)}
-              className="p-1.5 rounded bg-[#171b23] border border-[#232834] text-[#9aa4b2] hover:text-[#e6edf3] cursor-pointer"
+              className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               aria-label="Previous"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={() => setCursorDate(today)}
+              onClick={() => {
+                setCursorDate(today);
+                setSelectedDate(today);
+              }}
               className={`${btnSecondaryClass} text-xs py-1 px-2.5`}
             >
               Today
@@ -209,24 +224,23 @@ export const CalendarView: React.FC = () => {
             <button
               type="button"
               onClick={() => stepCursor(1)}
-              className="p-1.5 rounded bg-[#171b23] border border-[#232834] text-[#9aa4b2] hover:text-[#e6edf3] cursor-pointer"
+              className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               aria-label="Next"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-          <span className="text-sm font-semibold text-[#e6edf3] ml-2">{headerLabel}</span>
+          <h1 className="text-base font-medium text-[var(--text-primary)]">{headerLabel}</h1>
         </div>
 
-        {/* Category Filter Pills */}
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setCategoryFilter('All')}
             className={`px-2.5 py-1 rounded text-xs border cursor-pointer ${
               categoryFilter === 'All'
-                ? 'bg-[#1d222c] border-[#2f3646] text-[#e6edf3]'
-                : 'bg-[#0b0d10] border-[#232834] text-[#9aa4b2]'
+                ? 'bg-[var(--bg-elevated)] border-[var(--border-strong)] text-[var(--text-primary)]'
+                : 'bg-[var(--bg-main)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
             }`}
           >
             All
@@ -239,262 +253,354 @@ export const CalendarView: React.FC = () => {
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs border cursor-pointer ${
                 categoryFilter === cat
                   ? CATEGORY_COLORS[cat].badge
-                  : 'bg-[#0b0d10] border-[#232834] text-[#9aa4b2] hover:text-[#e6edf3]'
+                  : 'bg-[var(--bg-main)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${CATEGORY_COLORS[cat].dot}`} />
               {cat}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => openCreate(selectedDate)}
+            className={`${btnPrimaryClass} ml-1`}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Event
+          </button>
         </div>
-      </Panel>
+      </div>
 
-      {/* MONTHLY VIEW */}
-      {viewMode === 'month' && (
-        <Panel className="overflow-hidden">
-          <div className="grid grid-cols-7 border-b border-[#232834] bg-[#0e1116] text-[11px] font-mono uppercase text-[#687385]">
-            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
-              <div key={d} className="py-2 px-2.5 border-r last:border-r-0 border-[#232834]">
-                {d}
+      {/* Two-Pane Calendar + Selected-Day Schedule Inspector */}
+      <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+        {/* Calendar Grid Pane */}
+        <div className="flex-1 overflow-auto">
+          {viewMode === 'month' ? (
+            <div className="min-w-[640px] h-full flex flex-col">
+              <div className="grid grid-cols-7 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[11px] font-mono uppercase text-[var(--text-muted)]">
+                {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+                  <div
+                    key={d}
+                    className="py-2 px-3 border-r last:border-r-0 border-[var(--border-subtle)]"
+                  >
+                    {d}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          <div className="grid grid-cols-7">
-            {monthGrid.map(({ dateStr, inMonth }) => {
-              const dayEvents = eventsByDate.get(dateStr) ?? [];
-              const isToday = dateStr === today;
-              return (
-                <div
-                  key={dateStr}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (dragEventId) {
-                      updateCalendarEvent(dragEventId, { date: dateStr });
-                      setDragEventId(null);
-                    }
-                  }}
-                  className={`min-h-[108px] p-1.5 border-r border-b border-[#232834] flex flex-col gap-1 ${
-                    inMonth ? 'bg-[#12151b]' : 'bg-[#0b0d10]/70'
-                  }`}
-                >
-                  <div className="flex items-center justify-between px-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCursorDate(dateStr);
-                        setViewMode('day');
+              <div className="grid grid-cols-7 flex-1">
+                {monthGrid.map(({ dateStr, inMonth }) => {
+                  const dayEvents = eventsByDate.get(dateStr) ?? [];
+                  const isToday = dateStr === today;
+                  const isSelected = dateStr === selectedDate;
+                  return (
+                    <div
+                      key={dateStr}
+                      onClick={() => setSelectedDate(dateStr)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => {
+                        if (dragEventId) {
+                          updateCalendarEvent(dragEventId, { date: dateStr });
+                          setDragEventId(null);
+                          setSelectedDate(dateStr);
+                          notify('Rescheduled event.');
+                        }
                       }}
-                      className={`text-xs font-mono w-6 h-6 rounded flex items-center justify-center cursor-pointer ${
-                        isToday
-                          ? 'bg-sky-500 text-[#0b0d10] font-semibold'
+                      className={`min-h-[108px] p-2 border-r border-b border-[var(--border-subtle)] flex flex-col gap-1 cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-[var(--accent-muted)]/60 ring-1 ring-inset ring-[var(--accent)]'
                           : inMonth
-                          ? 'text-[#e6edf3] hover:bg-[#1d222c]'
-                          : 'text-[#687385]'
+                          ? 'bg-[var(--bg-main)] hover:bg-[var(--bg-surface)]'
+                          : 'bg-[var(--bg-sidebar)]/50 hover:bg-[var(--bg-surface)]/50'
                       }`}
                     >
-                      {Number(dateStr.slice(8, 10))}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openCreate(dateStr)}
-                      className="text-[#687385] hover:text-sky-400 text-xs px-1 cursor-pointer"
-                      title={`Add event on ${dateStr}`}
-                    >
-                      +
-                    </button>
-                  </div>
-
-                  <div className="space-y-1 overflow-y-auto max-h-20">
-                    {dayEvents.map((ev) => (
-                      <div
-                        key={ev.id}
-                        draggable
-                        onDragStart={() => setDragEventId(ev.id)}
-                        onClick={() => openEdit(ev)}
-                        className={`px-1.5 py-0.5 rounded text-[11px] border border-l-2 truncate cursor-pointer ${
-                          CATEGORY_COLORS[ev.category].border
-                        } bg-[#171b23] border-[#232834] ${
-                          ev.completed ? 'line-through text-[#687385]' : 'text-[#e6edf3]'
-                        }`}
-                        title={`${ev.title} (${ev.kind})`}
-                      >
-                        {ev.startTime ? `${ev.startTime} ` : ''}
-                        {ev.title}
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`text-xs font-mono w-6 h-6 rounded-md flex items-center justify-center ${
+                            isToday
+                              ? 'bg-[var(--accent)] text-white font-semibold'
+                              : inMonth
+                              ? 'text-[var(--text-primary)]'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {Number(dateStr.slice(8, 10))}
+                        </span>
+                        {dayEvents.length > 0 && (
+                          <span className="text-[10px] font-mono text-[var(--text-muted)]">
+                            {dayEvents.length}
+                          </span>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Panel>
-      )}
 
-      {/* WEEKLY VIEW */}
-      {viewMode === 'week' && (
-        <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
-          {weekDays.map((dayStr) => {
-            const dayEvents = eventsByDate.get(dayStr) ?? [];
-            const isToday = dayStr === today;
-            const dayLabel = new Date(
-              Number(dayStr.slice(0, 4)),
-              Number(dayStr.slice(5, 7)) - 1,
-              Number(dayStr.slice(8, 10)),
-            ).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
+                      <div className="space-y-1 overflow-y-auto max-h-20">
+                        {dayEvents.map((ev) => (
+                          <div
+                            key={ev.id}
+                            draggable
+                            onDragStart={() => setDragEventId(ev.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedDate(dateStr);
+                              openEdit(ev);
+                            }}
+                            className={`px-1.5 py-0.5 rounded text-[11px] border border-l-2 truncate ${
+                              CATEGORY_COLORS[ev.category].border
+                            } bg-[var(--bg-surface)] border-[var(--border-subtle)] ${
+                              ev.completed
+                                ? 'line-through text-[var(--text-muted)]'
+                                : 'text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {ev.startTime ? `${ev.startTime} ` : ''}
+                            {ev.title}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-7 h-full divide-y md:divide-y-0 md:divide-x divide-[var(--border-subtle)]">
+              {weekDays.map((dayStr) => {
+                const dayEvents = eventsByDate.get(dayStr) ?? [];
+                const isToday = dayStr === today;
+                const isSelected = dayStr === selectedDate;
+                const dayLabel = new Date(
+                  Number(dayStr.slice(0, 4)),
+                  Number(dayStr.slice(5, 7)) - 1,
+                  Number(dayStr.slice(8, 10)),
+                ).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
 
-            return (
-              <Panel
-                key={dayStr}
-                className={`p-3 min-h-[260px] flex flex-col gap-2 ${
-                  isToday ? 'border-sky-400/50' : ''
-                }`}
-              >
-                <div
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (dragEventId) {
-                      updateCalendarEvent(dragEventId, { date: dayStr });
-                      setDragEventId(null);
-                    }
-                  }}
-                  className="flex-1 flex flex-col gap-2"
-                >
-                  <div className="flex items-center justify-between pb-2 border-b border-[#232834]">
-                    <span className={`text-xs font-semibold ${isToday ? 'text-sky-400' : 'text-[#e6edf3]'}`}>
-                      {dayLabel}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => openCreate(dayStr)}
-                      className="text-xs text-[#687385] hover:text-sky-400 cursor-pointer"
-                    >
-                      +
-                    </button>
-                  </div>
-
-                  {dayEvents.length === 0 ? (
-                    <div className="text-[11px] text-[#687385] py-6 text-center">No events</div>
-                  ) : (
-                    dayEvents.map((ev) => (
-                      <div
-                        key={ev.id}
-                        draggable
-                        onDragStart={() => setDragEventId(ev.id)}
-                        className={`p-2 rounded bg-[#0e1116] border border-[#232834] border-l-2 ${CATEGORY_COLORS[ev.category].border} space-y-1`}
+                return (
+                  <div
+                    key={dayStr}
+                    onClick={() => setSelectedDate(dayStr)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => {
+                      if (dragEventId) {
+                        updateCalendarEvent(dragEventId, { date: dayStr });
+                        setDragEventId(null);
+                        setSelectedDate(dayStr);
+                        notify('Rescheduled event.');
+                      }
+                    }}
+                    className={`p-3 min-h-[300px] flex flex-col gap-2 cursor-pointer transition-colors ${
+                      isSelected ? 'bg-[var(--accent-muted)]/40' : 'bg-[var(--bg-main)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+                      <span
+                        className={`text-xs font-medium ${
+                          isToday ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'
+                        }`}
                       >
-                        <div className="flex items-start justify-between gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openEdit(ev)}
-                            className={`text-xs font-medium text-left hover:text-sky-400 cursor-pointer ${
-                              ev.completed ? 'line-through text-[#687385]' : 'text-[#e6edf3]'
+                        {dayLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openCreate(dayStr);
+                        }}
+                        className="text-xs text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {dayEvents.map((ev) => (
+                        <div
+                          key={ev.id}
+                          draggable
+                          onDragStart={() => setDragEventId(ev.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEdit(ev);
+                          }}
+                          className={`p-2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] border-l-2 ${CATEGORY_COLORS[ev.category].border} space-y-0.5`}
+                        >
+                          <div
+                            className={`text-xs font-medium truncate ${
+                              ev.completed
+                                ? 'line-through text-[var(--text-muted)]'
+                                : 'text-[var(--text-primary)]'
                             }`}
                           >
                             {ev.title}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateCalendarEvent(ev.id, { completed: !ev.completed })}
-                            className={`shrink-0 cursor-pointer ${
-                              ev.completed ? 'text-emerald-400' : 'text-[#687385] hover:text-[#e6edf3]'
-                            }`}
-                            title="Toggle complete"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          </button>
+                          </div>
+                          <div className="text-[10px] font-mono text-[var(--text-muted)]">
+                            {ev.startTime ?? 'All day'} · {ev.durationMinutes}m
+                          </div>
                         </div>
-                        <div className="text-[10px] font-mono text-[#687385]">
-                          {ev.startTime ?? 'All day'} · {ev.durationMinutes}m · {ev.category}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </Panel>
-            );
-          })}
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      )}
 
-      {/* DAILY AGENDA VIEW */}
-      {viewMode === 'day' && (
-        <Panel className="p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[#e6edf3]">
-              Agenda for {formatShortDate(cursorDate)}
-            </h2>
-            <button type="button" onClick={() => openCreate(cursorDate)} className={btnSecondaryClass}>
-              <Plus className="w-3.5 h-3.5" />
-              Add to {formatMonthDay(cursorDate)}
-            </button>
+        {/* Right Selected-Day Schedule Inspector */}
+        <aside className="lg:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex flex-col">
+          <div className="p-5 border-b border-[var(--border-subtle)] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--accent)]">
+                  Selected Day Schedule
+                </div>
+                <h2 className="text-sm font-medium text-[var(--text-primary)] mt-0.5">
+                  {formatShortDate(selectedDate)}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('planner')}
+                className="text-xs text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                Daily Planner →
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-mono text-[var(--text-secondary)] tabular-nums">
+                <span>Completed vs Planned</span>
+                <span>
+                  {(completedDayMins / 60).toFixed(1)}h / {(plannedDayMins / 60).toFixed(1)}h
+                </span>
+              </div>
+              <ProgressBar
+                value={completedDayMins}
+                max={Math.max(1, plannedDayMins)}
+                heightClass="h-1"
+                tone="success"
+              />
+            </div>
           </div>
-          {(eventsByDate.get(cursorDate) ?? []).length === 0 ? (
-            <EmptyState
-              title="No events scheduled for this day"
-              description="Add a study session, DSA practice block, SoPY sprint, or exam deadline."
-            />
-          ) : (
-            <div className="space-y-2.5">
-              {(eventsByDate.get(cursorDate) ?? []).map((ev) => (
-                <div
-                  key={ev.id}
-                  className={`p-3.5 rounded-md bg-[#0e1116] border border-[#232834] border-l-2 ${CATEGORY_COLORS[ev.category].border} flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3`}
-                >
-                  <div className="flex items-start gap-3">
-                    <input
-                      type="checkbox"
-                      checked={ev.completed}
-                      onChange={() => updateCalendarEvent(ev.id, { completed: !ev.completed })}
-                      className="mt-1 rounded border-[#2f3646] bg-[#0b0d10] cursor-pointer"
-                    />
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
+
+          {/* Selected Day Timeline List */}
+          <div className="flex-1 overflow-y-auto p-5 space-y-3">
+            {selectedDayEvents.length === 0 ? (
+              <EmptyState
+                icon={<Clock className="w-4 h-4" />}
+                title="No events on this day"
+                description="Use the quick scheduler below to add a study session, DSA block, or deadline."
+              />
+            ) : (
+              <div className="space-y-2">
+                {selectedDayEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className={`p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] border-l-2 ${CATEGORY_COLORS[ev.category].border} space-y-1.5`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <label className="flex items-start gap-2.5 min-w-0 cursor-pointer flex-1">
+                        <input
+                          type="checkbox"
+                          checked={ev.completed}
+                          onChange={() =>
+                            updateCalendarEvent(ev.id, { completed: !ev.completed })
+                          }
+                          className="mt-0.5 rounded border-[var(--border-strong)] bg-[var(--bg-main)] accent-[var(--accent)] cursor-pointer"
+                        />
                         <span
-                          className={`text-sm font-medium ${
-                            ev.completed ? 'line-through text-[#687385]' : 'text-[#e6edf3]'
+                          className={`text-xs font-medium leading-snug ${
+                            ev.completed
+                              ? 'line-through text-[var(--text-muted)]'
+                              : 'text-[var(--text-primary)]'
                           }`}
                         >
                           {ev.title}
                         </span>
-                        <span className={`text-[11px] px-2 py-0.5 rounded border ${CATEGORY_COLORS[ev.category].badge}`}>
-                          {ev.category}
-                        </span>
-                        <span className="text-[11px] text-[#9aa4b2]">{ev.kind}</span>
-                      </div>
-                      <div className="flex items-center gap-3 text-xs text-[#687385] font-mono mt-1">
-                        <span>{ev.startTime ? `Start: ${ev.startTime}` : 'Flexible time'}</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3 h-3" /> {ev.durationMinutes}m
-                        </span>
-                      </div>
-                      {ev.notes && <p className="text-xs text-[#9aa4b2] mt-1.5">{ev.notes}</p>}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(ev)}
+                        className="text-[11px] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer shrink-0"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-muted)] pl-6">
+                      <span>
+                        {ev.startTime ?? 'Flexible'} · {ev.durationMinutes}m · {ev.kind}
+                      </span>
+                      <span className={`px-1.5 py-0.2 rounded border text-[10px] ${CATEGORY_COLORS[ev.category].badge}`}>
+                        {ev.category}
+                      </span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(ev)}
-                      className={`${btnSecondaryClass} text-xs py-1 px-2.5`}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteCalendarEvent(ev.id)}
-                      className="p-1.5 rounded bg-[#171b23] border border-[#232834] text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                      aria-label="Delete event"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </Panel>
-      )}
+                ))}
+              </div>
+            )}
+          </div>
 
-      {/* Event Modal */}
+          {/* Quick Schedule Form */}
+          <form
+            onSubmit={handleQuickSchedule}
+            className="p-4 border-t border-[var(--border-subtle)] bg-[var(--bg-main)]/60 space-y-2.5"
+          >
+            <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+              Quick Schedule ({formatMonthDay(selectedDate)})
+            </div>
+            <input
+              type="text"
+              value={quickTitle}
+              onChange={(e) => setQuickTitle(e.target.value)}
+              placeholder="Session or deadline title..."
+              className={`${inputClass} text-xs`}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={quickCat}
+                onChange={(e) => setQuickCat(e.target.value as LearningCategory)}
+                className={`${selectClass} text-xs w-full`}
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={quickKind}
+                onChange={(e) => setQuickKind(e.target.value as CalendarEventKind)}
+                className={`${selectClass} text-xs w-full`}
+              >
+                {EVENT_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                type="time"
+                value={quickTime}
+                onChange={(e) => setQuickTime(e.target.value)}
+                className={`${inputClass} text-xs`}
+              />
+              <input
+                type="number"
+                min={0}
+                step={15}
+                value={quickMins}
+                onChange={(e) => setQuickMins(Number(e.target.value))}
+                className={`${inputClass} text-xs`}
+                title="Duration in minutes"
+              />
+              <button type="submit" className={btnPrimaryClass}>
+                Schedule
+              </button>
+            </div>
+          </form>
+        </aside>
+      </div>
+
+      {/* Edit / Create Event Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -502,7 +608,7 @@ export const CalendarView: React.FC = () => {
       >
         <form onSubmit={handleSave} className="space-y-3.5">
           <div>
-            <label className="block text-xs text-[#9aa4b2] mb-1">Title</label>
+            <label className="block text-xs text-[var(--text-secondary)] mb-1">Title</label>
             <input
               type="text"
               required
@@ -514,7 +620,7 @@ export const CalendarView: React.FC = () => {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-[#9aa4b2] mb-1">Date</label>
+              <label className="block text-xs text-[var(--text-secondary)] mb-1">Date</label>
               <input
                 type="date"
                 required
@@ -524,7 +630,7 @@ export const CalendarView: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs text-[#9aa4b2] mb-1">Start Time</label>
+              <label className="block text-xs text-[var(--text-secondary)] mb-1">Start Time</label>
               <input
                 type="time"
                 value={startTime}
@@ -535,7 +641,7 @@ export const CalendarView: React.FC = () => {
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs text-[#9aa4b2] mb-1">Category</label>
+              <label className="block text-xs text-[var(--text-secondary)] mb-1">Category</label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as LearningCategory)}
@@ -549,7 +655,7 @@ export const CalendarView: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-[#9aa4b2] mb-1">Event Kind</label>
+              <label className="block text-xs text-[var(--text-secondary)] mb-1">Event Kind</label>
               <select
                 value={kind}
                 onChange={(e) => setKind(e.target.value as CalendarEventKind)}
@@ -563,7 +669,7 @@ export const CalendarView: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-[#9aa4b2] mb-1">Duration (min)</label>
+              <label className="block text-xs text-[var(--text-secondary)] mb-1">Duration (min)</label>
               <input
                 type="number"
                 min={0}
@@ -575,7 +681,7 @@ export const CalendarView: React.FC = () => {
             </div>
           </div>
           <div>
-            <label className="block text-xs text-[#9aa4b2] mb-1">Notes</label>
+            <label className="block text-xs text-[var(--text-secondary)] mb-1">Notes</label>
             <textarea
               rows={2}
               value={notes}
@@ -590,8 +696,9 @@ export const CalendarView: React.FC = () => {
                 onClick={() => {
                   deleteCalendarEvent(editingEvent.id);
                   setModalOpen(false);
+                  notify('Event deleted.');
                 }}
-                className="inline-flex items-center gap-1 text-xs text-rose-400 hover:text-rose-300 cursor-pointer"
+                className={`${btnDangerClass} text-xs py-1 px-2.5`}
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Delete
@@ -613,4 +720,3 @@ export const CalendarView: React.FC = () => {
     </div>
   );
 };
-

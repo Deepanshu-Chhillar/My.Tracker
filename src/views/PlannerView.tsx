@@ -3,7 +3,6 @@ import {
   ArrowRightCircle,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -13,9 +12,7 @@ import { CATEGORY_COLORS } from '../utils/metrics';
 import { addDays, formatShortDate, getTodayStr } from '../utils/date';
 import {
   EmptyState,
-  Panel,
   ProgressBar,
-  SectionHeader,
   btnPrimaryClass,
   btnSecondaryClass,
   inputClass,
@@ -35,18 +32,18 @@ export const PlannerView: React.FC = () => {
     deletePlannerTask,
     addStudyLog,
     deleteStudyLog,
+    navigate,
+    notify,
   } = useApp();
 
   const today = getTodayStr();
   const [selectedDate, setSelectedDate] = useState(today);
   const plan = ensureDailyPlan(selectedDate);
 
-  // New Task form
   const [taskTitle, setTaskTitle] = useState('');
   const [taskCat, setTaskCat] = useState<LearningCategory>('AI');
   const [taskMins, setTaskMins] = useState(45);
 
-  // Quick Study Log form
   const [logTitle, setLogTitle] = useState('');
   const [logCat, setLogCat] = useState<LearningCategory>('AI');
   const [logMins, setLogMins] = useState(60);
@@ -56,7 +53,8 @@ export const PlannerView: React.FC = () => {
   const completionPct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
 
   const taskMinutesLogged = plan.tasks.reduce(
-    (sum, t) => sum + (t.actualMinutes > 0 ? t.actualMinutes : t.completed ? t.estimatedMinutes : 0),
+    (sum, t) =>
+      sum + (t.actualMinutes > 0 ? t.actualMinutes : t.completed ? t.estimatedMinutes : 0),
     0,
   );
   const dayStudyLogs = state.studyLogs.filter((l) => l.date === selectedDate);
@@ -75,6 +73,7 @@ export const PlannerView: React.FC = () => {
       notes: '',
     });
     setTaskTitle('');
+    notify('Added task to daily plan.');
   };
 
   const handleAddStudyLog = (e: React.FormEvent) => {
@@ -87,19 +86,31 @@ export const PlannerView: React.FC = () => {
       title: logTitle.trim(),
     });
     setLogTitle('');
+    notify('Logged study session.');
   };
 
   return (
-    <div className="space-y-6">
-      <SectionHeader
-        title="Daily Study Planner"
-        subtitle="Plan daily targets, track actual study duration, postpone unfinished tasks, and record notes."
-        actions={
-          <div className="flex items-center gap-1.5">
+    <div className="flex-1 flex flex-col">
+      {/* Header + Inline Date Navigation */}
+      <div className="px-5 sm:px-8 pt-6 pb-5 border-b border-[var(--border-subtle)] bg-[var(--bg-main)]">
+        <div className="max-w-[1360px] mx-auto flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
+              Daily Study Planner · {formatShortDate(selectedDate)}
+            </h1>
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-0.5 tabular-nums">
+              {completedCount}/{totalCount} tasks ({completionPct}%) · {(totalLoggedMinutes / 60).toFixed(1)}h / {(plan.targetMinutes / 60).toFixed(1)}h planned
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" onClick={() => navigate('calendar')} className={btnSecondaryClass}>
+              Calendar
+            </button>
             <button
               type="button"
               onClick={() => setSelectedDate(addDays(selectedDate, -1))}
-              className="p-1.5 rounded bg-[#171b23] border border-[#232834] text-[#9aa4b2] hover:text-[#e6edf3] cursor-pointer"
+              className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               aria-label="Previous day"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -108,85 +119,43 @@ export const PlannerView: React.FC = () => {
               type="date"
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value || today)}
-              className={inputClass}
+              className={`${inputClass} w-auto`}
             />
             <button
               type="button"
               onClick={() => setSelectedDate(addDays(selectedDate, 1))}
-              className="p-1.5 rounded bg-[#171b23] border border-[#232834] text-[#9aa4b2] hover:text-[#e6edf3] cursor-pointer"
+              className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               aria-label="Next day"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
-            <button
-              type="button"
-              onClick={() => setSelectedDate(today)}
-              className={btnSecondaryClass}
-            >
+            <button type="button" onClick={() => setSelectedDate(today)} className={btnSecondaryClass}>
               Today
             </button>
           </div>
-        }
-      />
-
-      {/* Daily Completion Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <Panel className="p-4">
-          <div className="text-xs text-[#9aa4b2]">Completion Summary ({formatShortDate(selectedDate)})</div>
-          <div className="text-2xl font-semibold text-[#e6edf3] mt-1 tabular-nums">
-            {completedCount} <span className="text-sm font-normal text-[#687385]">/ {totalCount} tasks ({completionPct}%)</span>
-          </div>
-          <div className="mt-2.5">
-            <ProgressBar value={completedCount} max={Math.max(1, totalCount)} accentClass="bg-emerald-400" />
-          </div>
-        </Panel>
-
-        <Panel className="p-4">
-          <div className="flex items-center justify-between text-xs text-[#9aa4b2]">
-            <span>Study Duration Logged</span>
-            <Clock className="w-3.5 h-3.5 text-[#687385]" />
-          </div>
-          <div className="text-2xl font-semibold text-[#e6edf3] mt-1 tabular-nums">
-            {(totalLoggedMinutes / 60).toFixed(1)}h
-            <span className="text-sm font-normal text-[#687385]">
-              {' '}
-              / {(plan.targetMinutes / 60).toFixed(1)}h target
-            </span>
-          </div>
-          <div className="mt-2.5">
-            <ProgressBar value={totalLoggedMinutes} max={Math.max(1, plan.targetMinutes)} />
-          </div>
-        </Panel>
-
-        <Panel className="p-4">
-          <label className="block text-xs text-[#9aa4b2] mb-1">Daily Study Target (minutes)</label>
-          <input
-            type="number"
-            min={15}
-            step={15}
-            value={plan.targetMinutes}
-            onChange={(e) =>
-              updateDailyPlanMeta(selectedDate, { targetMinutes: Math.max(15, Number(e.target.value) || 60) })
-            }
-            className={inputClass}
-          />
-          <p className="text-[11px] text-[#687385] mt-1.5">
-            Target adjusts daily goal bars without forcing fixed quotas.
-          </p>
-        </Panel>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Daily Learning Targets */}
-        <Panel className="p-5 lg:col-span-2 space-y-4">
-          <h2 className="text-sm font-semibold text-[#e6edf3]">Learning Targets</h2>
+      {/* Two-Pane Split Body */}
+      <div className="flex-1 max-w-[1360px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12">
+        {/* Left: Targets & Task List */}
+        <div className="lg:col-span-8 px-5 sm:px-8 py-6 space-y-5 lg:border-r lg:border-[var(--border-subtle)]">
+          <div className="space-y-2">
+            <div className="flex justify-between text-xs text-[var(--text-secondary)]">
+              <span>Daily Study Progress</span>
+              <span className="font-mono tabular-nums">
+                {totalLoggedMinutes}m / {plan.targetMinutes}m
+              </span>
+            </div>
+            <ProgressBar value={totalLoggedMinutes} max={Math.max(1, plan.targetMinutes)} />
+          </div>
 
           <form onSubmit={handleAddTask} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
             <input
               type="text"
               value={taskTitle}
               onChange={(e) => setTaskTitle(e.target.value)}
-              placeholder="Add today's learning target (e.g. Phase 1: Asyncio httpx exercise)..."
+              placeholder="Add today’s learning target..."
               className={`${inputClass} sm:col-span-6`}
             />
             <select
@@ -218,14 +187,14 @@ export const PlannerView: React.FC = () => {
           {plan.tasks.length === 0 ? (
             <EmptyState
               title="No targets planned for this date"
-              description="Add your focus tasks above. Unfinished tasks can be postponed to tomorrow anytime."
+              description="Add focus targets above. Unfinished items can be postponed to tomorrow anytime."
             />
           ) : (
-            <div className="space-y-2">
+            <div className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
               {plan.tasks.map((task) => (
                 <div
                   key={task.id}
-                  className="p-3 rounded-md bg-[#0e1116] border border-[#232834] flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
+                  className="py-3 px-1 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between hover:bg-[var(--bg-surface)]/60 transition-colors"
                 >
                   <div className="flex items-start gap-3 min-w-0 flex-1">
                     <input
@@ -236,25 +205,31 @@ export const PlannerView: React.FC = () => {
                         updatePlannerTask(selectedDate, task.id, {
                           completed: next,
                           actualMinutes:
-                            next && task.actualMinutes === 0 ? task.estimatedMinutes : task.actualMinutes,
+                            next && task.actualMinutes === 0
+                              ? task.estimatedMinutes
+                              : task.actualMinutes,
                         });
                       }}
-                      className="mt-1 rounded border-[#2f3646] bg-[#0b0d10] cursor-pointer"
+                      className="mt-1 rounded border-[var(--border-strong)] bg-[var(--bg-main)] accent-[var(--accent)] cursor-pointer"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={`text-sm font-medium ${
-                            task.completed ? 'line-through text-[#687385]' : 'text-[#e6edf3]'
+                            task.completed
+                              ? 'line-through text-[var(--text-muted)]'
+                              : 'text-[var(--text-primary)]'
                           }`}
                         >
                           {task.title}
                         </span>
-                        <span className={`text-[11px] px-2 py-0.5 rounded border ${CATEGORY_COLORS[task.category].badge}`}>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded border ${CATEGORY_COLORS[task.category].badge}`}
+                        >
                           {task.category}
                         </span>
                         {task.postponedFrom && (
-                          <span className="text-[10px] font-mono text-amber-300/90">
+                          <span className="text-[10px] font-mono text-amber-400">
                             Postponed from {task.postponedFrom}
                           </span>
                         )}
@@ -263,7 +238,7 @@ export const PlannerView: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0 pl-7 sm:pl-0">
-                    <label className="inline-flex items-center gap-1 text-xs text-[#9aa4b2]">
+                    <label className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)]">
                       <span>Actual:</span>
                       <input
                         type="number"
@@ -275,17 +250,22 @@ export const PlannerView: React.FC = () => {
                             actualMinutes: Math.max(0, Number(e.target.value) || 0),
                           })
                         }
-                        className="w-16 bg-[#0b0d10] border border-[#232834] rounded px-1.5 py-0.5 text-xs text-[#e6edf3] font-mono"
+                        className="w-16 bg-[var(--bg-main)] border border-[var(--border-subtle)] rounded px-1.5 py-0.5 text-xs text-[var(--text-primary)] font-mono"
                       />
-                      <span className="text-[11px] text-[#687385]">/{task.estimatedMinutes}m</span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        /{task.estimatedMinutes}m
+                      </span>
                     </label>
 
                     {!task.completed && (
                       <button
                         type="button"
-                        onClick={() => postponePlannerTask(selectedDate, task.id, addDays(selectedDate, 1))}
+                        onClick={() => {
+                          postponePlannerTask(selectedDate, task.id, addDays(selectedDate, 1));
+                          notify('Postponed task to tomorrow.');
+                        }}
                         title="Postpone to next day"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#171b23] border border-[#232834] text-xs text-[#9aa4b2] hover:text-amber-300 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-amber-400 cursor-pointer"
                       >
                         <ArrowRightCircle className="w-3.5 h-3.5" />
                         Tomorrow
@@ -295,7 +275,7 @@ export const PlannerView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => deletePlannerTask(selectedDate, task.id)}
-                      className="p-1 text-[#687385] hover:text-rose-400 cursor-pointer"
+                      className="p-1 text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
                       aria-label="Delete task"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -305,12 +285,32 @@ export const PlannerView: React.FC = () => {
               ))}
             </div>
           )}
-        </Panel>
+        </div>
 
-        {/* Daily Notes & Standalone Session Logger */}
-        <div className="space-y-5">
-          <Panel className="p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-[#e6edf3]">Daily Notes &amp; Reflection</h2>
+        {/* Right: Target Setting, Notes & Session Logger */}
+        <div className="lg:col-span-4 px-5 sm:px-7 py-6 space-y-6 bg-[var(--bg-sidebar)]/40">
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-primary)] mb-1.5">
+              Daily Study Target (minutes)
+            </label>
+            <input
+              type="number"
+              min={15}
+              step={15}
+              value={plan.targetMinutes}
+              onChange={(e) =>
+                updateDailyPlanMeta(selectedDate, {
+                  targetMinutes: Math.max(15, Number(e.target.value) || 60),
+                })
+              }
+              className={inputClass}
+            />
+          </div>
+
+          <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2">
+            <h2 className="text-xs font-medium text-[var(--text-primary)]">
+              Daily Notes &amp; Reflection
+            </h2>
             <textarea
               rows={6}
               value={plan.notes}
@@ -318,16 +318,18 @@ export const PlannerView: React.FC = () => {
               placeholder="What clicked today? What blocked you? Next session focus..."
               className={inputClass}
             />
-          </Panel>
+          </div>
 
-          <Panel className="p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-[#e6edf3]">Quick Study Session Log</h2>
-            <form onSubmit={handleAddStudyLog} className="space-y-2.5">
+          <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
+            <h2 className="text-xs font-medium text-[var(--text-primary)]">
+              Quick Study Session Log
+            </h2>
+            <form onSubmit={handleAddStudyLog} className="space-y-2">
               <input
                 type="text"
                 value={logTitle}
                 onChange={(e) => setLogTitle(e.target.value)}
-                placeholder="Session focus (e.g. Solved 2 Binary Search problems)"
+                placeholder="Session focus (e.g. Solved 2 Binary Search)"
                 className={inputClass}
               />
               <div className="grid grid-cols-2 gap-2">
@@ -358,20 +360,22 @@ export const PlannerView: React.FC = () => {
             </form>
 
             {dayStudyLogs.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t border-[#232834]">
+              <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] pt-1">
                 {dayStudyLogs.map((l) => (
                   <div
                     key={l.id}
-                    className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded bg-[#0e1116] border border-[#232834]"
+                    className="py-2 flex items-center justify-between text-xs gap-2"
                   >
-                    <span className="truncate text-[#e6edf3]">
-                      <span className="font-mono text-sky-400 mr-1.5">{l.durationMinutes}m</span>
+                    <span className="truncate text-[var(--text-primary)]">
+                      <span className="font-mono text-[var(--accent)] mr-1.5">
+                        {l.durationMinutes}m
+                      </span>
                       {l.title}
                     </span>
                     <button
                       type="button"
                       onClick={() => deleteStudyLog(l.id)}
-                      className="text-[#687385] hover:text-rose-400 ml-2 cursor-pointer"
+                      className="text-[var(--text-muted)] hover:text-rose-400 cursor-pointer shrink-0"
                     >
                       ×
                     </button>
@@ -379,10 +383,9 @@ export const PlannerView: React.FC = () => {
                 ))}
               </div>
             )}
-          </Panel>
+          </div>
         </div>
       </div>
     </div>
   );
 };
-

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   CalendarEvent,
@@ -25,12 +25,25 @@ interface NavigationTarget {
   milestoneId?: string;
 }
 
+interface ToastItem {
+  id: string;
+  tone: 'success' | 'error' | 'info';
+  message: string;
+}
+
 interface AppContextValue {
   state: AppState;
   activeSection: NavSection;
   focusedPhaseId: string | null;
   focusedTopicId: string | null;
   focusedMilestoneId: string | null;
+  theme: 'dark' | 'light';
+  toggleTheme: () => void;
+  sidebarCollapsed: boolean;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toasts: ToastItem[];
+  notify: (message: string, tone?: ToastItem['tone']) => void;
+  dismissToast: (id: string) => void;
   navigate: (target: NavigationTarget | NavSection) => void;
   clearFocus: () => void;
 
@@ -87,18 +100,89 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+const UI_PREFS_KEY = 'aiml_ui_prefs_v1';
+
+function loadUiPrefs(): { theme: 'dark' | 'light'; collapsed: boolean } {
+  try {
+    const raw = localStorage.getItem(UI_PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        theme: parsed.theme === 'light' ? 'light' : 'dark',
+        collapsed: Boolean(parsed.collapsed),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { theme: 'dark', collapsed: false };
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<AppState>(() => loadAppState());
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [focusedPhaseId, setFocusedPhaseId] = useState<string | null>(null);
   const [focusedTopicId, setFocusedTopicId] = useState<string | null>(null);
   const [focusedMilestoneId, setFocusedMilestoneId] = useState<string | null>(null);
+  const [uiPrefs, setUiPrefs] = useState<{ theme: 'dark' | 'light'; collapsed: boolean }>(() =>
+    loadUiPrefs(),
+  );
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
 
+  // Debounce expensive JSON.stringify + localStorage writes to prevent typing/click lag,
+  // while flushing synchronously on page hide/unload so no edits are lost.
   useEffect(() => {
-    saveAppState(state);
+    const timer = window.setTimeout(() => {
+      saveAppState(state);
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [state]);
 
-  const navigate = (target: NavigationTarget | NavSection) => {
+  useEffect(() => {
+    const flush = () => saveAppState(latestStateRef.current);
+    window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(UI_PREFS_KEY, JSON.stringify(uiPrefs));
+    } catch {
+      // ignore
+    }
+    const root = document.documentElement;
+    root.classList.remove('dark', 'light');
+    root.classList.add(uiPrefs.theme);
+  }, [uiPrefs]);
+
+  const toggleTheme = useCallback(() => {
+    setUiPrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }));
+  }, []);
+
+  const setSidebarCollapsed = useCallback((collapsed: boolean) => {
+    setUiPrefs((p) => ({ ...p, collapsed }));
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const notify = useCallback((message: string, tone: ToastItem['tone'] = 'success') => {
+    const id = uid('toast');
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  }, []);
+
+  const navigate = useCallback((target: NavigationTarget | NavSection) => {
     if (typeof target === 'string') {
       setActiveSection(target);
       return;
@@ -107,13 +191,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setFocusedPhaseId(target.phaseId ?? null);
     setFocusedTopicId(target.topicId ?? null);
     setFocusedMilestoneId(target.milestoneId ?? null);
-  };
+  }, []);
 
-  const clearFocus = () => {
+  const clearFocus = useCallback(() => {
     setFocusedPhaseId(null);
     setFocusedTopicId(null);
     setFocusedMilestoneId(null);
-  };
+  }, []);
 
   // Roadmap CRUD
   const updateTopic = (phaseId: string, topicId: string, patch: Partial<RoadmapTopic>) => {
@@ -480,52 +564,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setState(fresh);
   };
 
+  const contextValue = useMemo<AppContextValue>(
+    () => ({
+      state,
+      activeSection,
+      focusedPhaseId,
+      focusedTopicId,
+      focusedMilestoneId,
+      theme: uiPrefs.theme,
+      toggleTheme,
+      sidebarCollapsed: uiPrefs.collapsed,
+      setSidebarCollapsed,
+      toasts,
+      notify,
+      dismissToast,
+      navigate,
+      clearFocus,
+      updateTopic,
+      addTopic,
+      deleteTopic,
+      updatePhase,
+      addPhase,
+      deletePhase,
+      updateMathTopic,
+      addMathTopic,
+      deleteMathTopic,
+      updateDsaProblem,
+      addDsaProblem,
+      deleteDsaProblem,
+      toggleSopyChecklist,
+      addSopyTask,
+      updateSopyTask,
+      moveSopyTask,
+      deleteSopyTask,
+      addCalendarEvent,
+      updateCalendarEvent,
+      deleteCalendarEvent,
+      ensureDailyPlan,
+      updateDailyPlanMeta,
+      addPlannerTask,
+      updatePlannerTask,
+      postponePlannerTask,
+      deletePlannerTask,
+      addStudyLog,
+      deleteStudyLog,
+      addResource,
+      updateResource,
+      deleteResource,
+      updateProfile,
+      importBackup,
+      resetAllData,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state, activeSection, focusedPhaseId, focusedTopicId, focusedMilestoneId, uiPrefs, toasts],
+  );
+
   return (
-    <AppContext.Provider
-      value={{
-        state,
-        activeSection,
-        focusedPhaseId,
-        focusedTopicId,
-        focusedMilestoneId,
-        navigate,
-        clearFocus,
-        updateTopic,
-        addTopic,
-        deleteTopic,
-        updatePhase,
-        addPhase,
-        deletePhase,
-        updateMathTopic,
-        addMathTopic,
-        deleteMathTopic,
-        updateDsaProblem,
-        addDsaProblem,
-        deleteDsaProblem,
-        toggleSopyChecklist,
-        addSopyTask,
-        updateSopyTask,
-        moveSopyTask,
-        deleteSopyTask,
-        addCalendarEvent,
-        updateCalendarEvent,
-        deleteCalendarEvent,
-        ensureDailyPlan,
-        updateDailyPlanMeta,
-        addPlannerTask,
-        updatePlannerTask,
-        postponePlannerTask,
-        deletePlannerTask,
-        addStudyLog,
-        deleteStudyLog,
-        addResource,
-        updateResource,
-        deleteResource,
-        updateProfile,
-        importBackup,
-        resetAllData,
-      }}
-    >
+    <AppContext.Provider value={contextValue}>
       {children}
     </AppContext.Provider>
   );
