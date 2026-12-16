@@ -10,10 +10,12 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Code2,
   Cpu,
   Database,
   FileText,
+  FolderGit2,
   LayoutDashboard,
   Map as MapIcon,
   Menu,
@@ -26,11 +28,16 @@ import {
   Sliders,
   Sun,
   User,
+  Users,
   X,
 } from 'lucide-react';
-import { NavSection } from '../types';
+import { NavSection, WorkspaceId } from '../types';
 import { useApp } from '../store/AppContext';
 import { getNextRecommendedTopic, getOverallRoadmapStats } from '../utils/metrics';
+import {
+  getFriendAllRoadmapsStats,
+  getFriendNextRecommendedTopic,
+} from '../utils/friendMetrics';
 import { CommandPalette } from './CommandPalette';
 import { Button, EASE, Logo } from './baton/BatonPrimitives';
 import { Tooltip } from './ui';
@@ -87,14 +94,106 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-const FLAT_NAV = NAV_GROUPS.flatMap((g) => g.items);
+const FRIEND_NAV_GROUPS: NavGroup[] = [
+  {
+    label: 'Overview',
+    items: [
+      { id: 'friend-dashboard', label: 'Dashboard', group: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
+      { id: 'friend-calendar', label: 'Calendar', group: 'Overview', icon: <CalendarDays className="w-4 h-4" /> },
+      { id: 'friend-planner', label: 'Daily Planner', group: 'Overview', icon: <CheckSquare className="w-4 h-4" /> },
+    ],
+  },
+  {
+    label: 'Learning',
+    items: [
+      { id: 'friend-roadmap', label: 'Java & Cloud Roadmaps', group: 'Learning', icon: <Cloud className="w-4 h-4" /> },
+      { id: 'friend-resources', label: 'Resources', group: 'Learning', icon: <BookOpen className="w-4 h-4" /> },
+    ],
+  },
+  {
+    label: 'Projects',
+    items: [
+      { id: 'friend-projects', label: 'Project Milestones', group: 'Projects', icon: <FolderGit2 className="w-4 h-4" /> },
+    ],
+  },
+  {
+    label: 'Insights',
+    items: [
+      { id: 'friend-analytics', label: 'Analytics', group: 'Insights', icon: <BarChart3 className="w-4 h-4" /> },
+      { id: 'friend-reports', label: 'Progress Reports', group: 'Insights', icon: <FileText className="w-4 h-4" /> },
+    ],
+  },
+  {
+    label: 'Settings',
+    items: [
+      { id: 'friend-preferences', label: 'Preferences', group: 'Settings', icon: <Sliders className="w-4 h-4" /> },
+      { id: 'friend-data', label: 'Data Management', group: 'Settings', icon: <Database className="w-4 h-4" /> },
+    ],
+  },
+];
+
+const FLAT_NAV = [...NAV_GROUPS, ...FRIEND_NAV_GROUPS].flatMap((g) => g.items);
+
+const WorkspaceSwitcherPill: React.FC<{
+  activeWorkspace: WorkspaceId;
+  onSwitch: (ws: WorkspaceId) => void;
+  compact?: boolean;
+}> = ({ activeWorkspace, onSwitch, compact = false }) => (
+  <div
+    className={`inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-white/[0.03] p-0.5 ${
+      compact ? '' : 'w-full'
+    }`}
+    role="group"
+    aria-label="Workspace Switcher"
+  >
+    <button
+      type="button"
+      onClick={() => onSwitch('personal')}
+      className={`${
+        compact ? 'px-2.5 py-1' : 'flex-1 px-2 py-1'
+      } inline-flex items-center justify-center gap-1.5 rounded-full text-[11px] font-medium transition-all cursor-pointer ${
+        activeWorkspace === 'personal'
+          ? 'bg-[#c8ff4d] text-[#0a0c07]'
+          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+      }`}
+    >
+      <span
+        className={`w-1.5 h-1.5 rounded-full ${
+          activeWorkspace === 'personal' ? 'bg-[#0a0c07]' : 'bg-[#c8ff4d]'
+        }`}
+      />
+      <span>My Workspace</span>
+    </button>
+    <button
+      type="button"
+      onClick={() => onSwitch('friend')}
+      className={`${
+        compact ? 'px-2.5 py-1' : 'flex-1 px-2 py-1'
+      } inline-flex items-center justify-center gap-1.5 rounded-full text-[11px] font-medium transition-all cursor-pointer ${
+        activeWorkspace === 'friend'
+          ? 'bg-[#60b0d6] text-[#040504]'
+          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+      }`}
+    >
+      <span
+        className={`w-1.5 h-1.5 rounded-full ${
+          activeWorkspace === 'friend' ? 'bg-[#040504]' : 'bg-[#60b0d6]'
+        }`}
+      />
+      <span>Friend Workspace</span>
+    </button>
+  </div>
+);
 
 export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> = ({
   children,
   showNav = true,
 }) => {
   const {
+    activeWorkspace,
+    switchWorkspace,
     state,
+    friendState,
     activeSection,
     navigate,
     theme,
@@ -115,9 +214,20 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const moreNavRef = useRef<HTMLDivElement | null>(null);
 
-  const overall = getOverallRoadmapStats(state.phases);
-  const nextRec = getNextRecommendedTopic(state.phases);
-  const isDashboard = activeSection === 'dashboard';
+  const isFriend = activeWorkspace === 'friend';
+  const navGroups = isFriend ? FRIEND_NAV_GROUPS : NAV_GROUPS;
+
+  // Strictly scoped metrics per active workspace (no cross-workspace reads)
+  const personalOverall = getOverallRoadmapStats(state.phases);
+  const personalNextRec = getNextRecommendedTopic(state.phases);
+  const friendOverall = getFriendAllRoadmapsStats(friendState.roadmaps);
+  const friendNextRec = getFriendNextRecommendedTopic(
+    friendState.roadmaps,
+    friendState.activeRoadmapId,
+  );
+  const overall = isFriend ? friendOverall : personalOverall;
+
+  const isDashboard = !isFriend && activeSection === 'dashboard';
 
   const currentNavMeta =
     FLAT_NAV.find((i) => i.id === activeSection) ??
@@ -174,10 +284,13 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
         {!collapsed && (
           <button
             type="button"
-            onClick={() => handleNav('dashboard')}
+            onClick={() => handleNav(isFriend ? 'friend-dashboard' : 'dashboard')}
             className="text-left cursor-pointer"
           >
-            <Logo label="Baton × AI" className="text-[15px] text-[var(--text-primary)]" />
+            <Logo
+              label={isFriend ? 'Baton × Cloud' : 'Baton × AI'}
+              className="text-[15px] text-[var(--text-primary)]"
+            />
           </button>
         )}
 
@@ -208,9 +321,50 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
         )}
       </div>
 
+      {/* Workspace Switcher */}
+      <div className="px-2.5 pt-3 pb-1 border-b border-[var(--border-subtle)]">
+        {!collapsed ? (
+          <div className="space-y-1.5 pb-2">
+            <div className="px-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              <span>Workspace</span>
+              <span className={isFriend ? 'text-[#60b0d6]' : 'text-[#c8ff4d]'}>
+                {isFriend ? 'Java + Cloud' : 'AI/ML · SoPY'}
+              </span>
+            </div>
+            <WorkspaceSwitcherPill
+              activeWorkspace={activeWorkspace}
+              onSwitch={(ws) => {
+                switchWorkspace(ws);
+                setMobileOpen(false);
+              }}
+            />
+          </div>
+        ) : (
+          <div className="pb-2 flex justify-center">
+            <Tooltip
+              label={`Active: ${isFriend ? 'Friend Workspace (click to switch to My Workspace)' : 'My Workspace (click to switch to Friend Workspace)'}`}
+              side="right"
+            >
+              <button
+                type="button"
+                onClick={() => switchWorkspace(isFriend ? 'personal' : 'friend')}
+                className={`w-9 h-8 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+                  isFriend
+                    ? 'bg-[#60b0d6]/12 border-[#60b0d6]/35 text-[#60b0d6]'
+                    : 'bg-[#c8ff4d]/12 border-[#c8ff4d]/35 text-[#c8ff4d]'
+                }`}
+                aria-label="Toggle workspace"
+              >
+                {isFriend ? <Users className="w-4 h-4" /> : <Cpu className="w-4 h-4" />}
+              </button>
+            </Tooltip>
+          </div>
+        )}
+      </div>
+
       {/* Navigation Groups */}
       <nav className="flex-1 px-2.5 py-3 space-y-4 overflow-y-auto">
-        {NAV_GROUPS.map((group) => (
+        {navGroups.map((group) => (
           <div key={group.label}>
             {!collapsed && (
               <div className="px-2.5 mb-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
@@ -263,12 +417,24 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
         {!collapsed ? (
           <div className="bg-white/[0.03] border border-[var(--border-subtle)] rounded-xl p-2.5 space-y-2">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[var(--text-secondary)]">Roadmap</span>
-              <span className="font-mono text-[var(--accent)] tabular-nums">{overall.pct}%</span>
+              <span className="text-[var(--text-secondary)]">
+                {isFriend ? 'Cloud Track' : 'Roadmap'}
+              </span>
+              <span
+                className={`font-mono tabular-nums ${
+                  isFriend ? 'text-[#60b0d6]' : 'text-[var(--accent)]'
+                }`}
+              >
+                {overall.pct}%
+              </span>
             </div>
             <div className="w-full h-1 bg-white/[0.07] rounded-full overflow-hidden">
               <div
-                className="h-1 bg-gradient-to-r from-[#8fc22f] to-[#c8ff4d] transition-all duration-300"
+                className={`h-1 transition-all duration-300 ${
+                  isFriend
+                    ? 'bg-gradient-to-r from-[#3b82f6] to-[#60b0d6]'
+                    : 'bg-gradient-to-r from-[#8fc22f] to-[#c8ff4d]'
+                }`}
                 style={{ width: `${overall.pct}%` }}
               />
             </div>
@@ -276,12 +442,23 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
               <span>
                 {overall.completed}/{overall.total}
               </span>
-              <span className="truncate max-w-[115px]">{state.profile.hardware.gpu}</span>
+              <span className="truncate max-w-[115px]">
+                {isFriend
+                  ? `${friendState.profile.primaryLanguage} · ${friendState.profile.primaryCloud}`
+                  : state.profile.hardware.gpu}
+              </span>
             </div>
           </div>
         ) : (
-          <Tooltip label={`Roadmap: ${overall.pct}% (${overall.completed}/${overall.total})`} side="right">
-            <div className="w-full py-1.5 flex justify-center text-[11px] font-mono text-[var(--accent)] bg-white/[0.03] border border-[var(--border-subtle)] rounded-lg">
+          <Tooltip
+            label={`${isFriend ? 'Cloud Track' : 'Roadmap'}: ${overall.pct}% (${overall.completed}/${overall.total})`}
+            side="right"
+          >
+            <div
+              className={`w-full py-1.5 flex justify-center text-[11px] font-mono bg-white/[0.03] border border-[var(--border-subtle)] rounded-lg ${
+                isFriend ? 'text-[#60b0d6]' : 'text-[var(--accent)]'
+              }`}
+            >
               {overall.pct}%
             </div>
           </Tooltip>
@@ -289,22 +466,26 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
 
         <button
           type="button"
-          onClick={() => handleNav('preferences')}
+          onClick={() => handleNav(isFriend ? 'friend-preferences' : 'preferences')}
           className={`w-full flex items-center ${
             collapsed ? 'justify-center py-1.5' : 'gap-2.5 px-2 py-1.5'
           } rounded-lg hover:bg-white/[0.04] transition-colors cursor-pointer`}
-          title={state.profile.name}
+          title={isFriend ? friendState.profile.name : state.profile.name}
         >
-          <div className="w-6 h-6 rounded-full bg-[var(--accent)] text-[#0a0c07] flex items-center justify-center text-[11px] font-semibold shrink-0">
-            D
+          <div
+            className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold shrink-0 ${
+              isFriend ? 'bg-[#60b0d6] text-[#040504]' : 'bg-[var(--accent)] text-[#0a0c07]'
+            }`}
+          >
+            {isFriend ? 'F' : 'D'}
           </div>
           {!collapsed && (
             <div className="text-left min-w-0">
               <div className="text-xs font-medium text-[var(--text-primary)] truncate">
-                {state.profile.name}
+                {isFriend ? friendState.profile.name : state.profile.name}
               </div>
               <div className="text-[10px] text-[var(--text-muted)] truncate">
-                {state.profile.targetRole}
+                {isFriend ? friendState.profile.targetRole : state.profile.targetRole}
               </div>
             </div>
           )}
@@ -426,7 +607,15 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
               </nav>
 
               <div className="flex items-center gap-2.5 md:gap-[0.8vw]">
-                <span className="hidden items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-black/30 px-[1em] py-[0.55em] font-mono text-[clamp(11px,0.85vw,15px)] text-ink/90 xl:inline-flex">
+                <div className="hidden md:block">
+                  <WorkspaceSwitcherPill
+                    activeWorkspace={activeWorkspace}
+                    onSwitch={switchWorkspace}
+                    compact
+                  />
+                </div>
+
+                <span className="hidden items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-black/30 px-[1em] py-[0.55em] font-mono text-[clamp(11px,0.85vw,15px)] text-ink/90 2xl:inline-flex">
                   <span className="live-dot h-2 w-2 rounded-full bg-lime" />
                   local-first saved
                 </span>
@@ -443,11 +632,11 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
 
                 <Button
                   onClick={() =>
-                    nextRec
+                    personalNextRec
                       ? navigate({
                           section: 'roadmap',
-                          phaseId: nextRec.phase.id,
-                          topicId: nextRec.topic.id,
+                          phaseId: personalNextRec.phase.id,
+                          topicId: personalNextRec.topic.id,
                         })
                       : navigate('roadmap')
                   }
@@ -483,19 +672,41 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
               <div className="flex items-center gap-1.5 text-xs sm:text-sm min-w-0">
                 <button
                   type="button"
-                  onClick={() => handleNav('dashboard')}
+                  onClick={() => handleNav(isFriend ? 'friend-dashboard' : 'dashboard')}
                   className="hidden sm:inline text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
                 >
-                  Overview
+                  {isFriend ? 'Friend Workspace' : 'Overview'}
                 </button>
                 <ChevronRight className="hidden sm:inline w-3.5 h-3.5 text-[var(--text-muted)]" />
                 <span className="font-medium text-[var(--text-primary)] truncate">
                   {currentNavMeta.label}
                 </span>
+                <span
+                  className={`hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border ml-1 ${
+                    isFriend
+                      ? 'bg-[#60b0d6]/12 text-[#60b0d6] border-[#60b0d6]/30'
+                      : 'bg-[#c8ff4d]/10 text-[#c8ff4d] border-[#c8ff4d]/25'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isFriend ? 'bg-[#60b0d6]' : 'bg-[#c8ff4d]'
+                    }`}
+                  />
+                  {isFriend ? 'Java & Cloud' : 'AI/ML · Personal'}
+                </span>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden xl:block">
+                <WorkspaceSwitcherPill
+                  activeWorkspace={activeWorkspace}
+                  onSwitch={switchWorkspace}
+                  compact
+                />
+              </div>
+
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
@@ -520,19 +731,75 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
                 </button>
 
                 {quickMenuOpen && (
-                  <div className="animate-modal-in glass absolute right-0 mt-2 w-52 rounded-xl p-1.5 z-50">
-                    {[
-                      { label: 'Plan Today’s Study', section: 'planner' as NavSection, icon: <CheckSquare className="w-3.5 h-3.5" /> },
-                      { label: 'Schedule Calendar Event', section: 'calendar' as NavSection, icon: <CalendarDays className="w-3.5 h-3.5" /> },
-                      { label: 'Create SoPY Issue', section: 'sopy' as NavSection, icon: <Bot className="w-3.5 h-3.5" /> },
-                      { label: 'Track DSA Problem', section: 'dsa' as NavSection, icon: <Code2 className="w-3.5 h-3.5" /> },
-                      { label: 'Save Resource / Note', section: 'resources' as NavSection, icon: <BookOpen className="w-3.5 h-3.5" /> },
-                    ].map((act) => (
+                  <div className="animate-modal-in glass absolute right-0 mt-2 w-56 rounded-xl p-1.5 z-50">
+                    {(isFriend
+                      ? [
+                          {
+                            label: 'Continue Java / Cloud Track',
+                            action: () =>
+                              friendNextRec
+                                ? navigate({
+                                    section: 'friend-roadmap',
+                                    phaseId: friendNextRec.phase.id,
+                                    topicId: friendNextRec.topic.id,
+                                  })
+                                : navigate('friend-roadmap'),
+                            icon: <Cloud className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            label: 'Plan Today’s Study',
+                            action: () => navigate('friend-planner'),
+                            icon: <CheckSquare className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            label: 'Schedule Calendar Session',
+                            action: () => navigate('friend-calendar'),
+                            icon: <CalendarDays className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            label: 'Update Project Milestones',
+                            action: () => navigate('friend-projects'),
+                            icon: <FolderGit2 className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            label: 'Save Learning Resource',
+                            action: () => navigate('friend-resources'),
+                            icon: <BookOpen className="w-3.5 h-3.5" />,
+                          },
+                        ]
+                      : [
+                          {
+                            label: 'Plan Today’s Study',
+                            action: () => navigate('planner'),
+                            icon: <CheckSquare className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            label: 'Schedule Calendar Event',
+                            action: () => navigate('calendar'),
+                            icon: <CalendarDays className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            label: 'Create SoPY Issue',
+                            action: () => navigate('sopy'),
+                            icon: <Bot className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            label: 'Track DSA Problem',
+                            action: () => navigate('dsa'),
+                            icon: <Code2 className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            label: 'Save Resource / Note',
+                            action: () => navigate('resources'),
+                            icon: <BookOpen className="w-3.5 h-3.5" />,
+                          },
+                        ]
+                    ).map((act) => (
                       <button
                         key={act.label}
                         type="button"
                         onClick={() => {
-                          navigate(act.section);
+                          act.action();
                           setQuickMenuOpen(false);
                         }}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
@@ -569,26 +836,48 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
                   <div className="animate-modal-in glass absolute right-0 mt-2 w-64 rounded-xl p-3 z-50 space-y-2.5">
                     <div>
                       <div className="text-xs font-semibold text-[var(--text-primary)]">
-                        {state.profile.name}
+                        {isFriend ? friendState.profile.name : state.profile.name}
                       </div>
                       <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                        {state.profile.degree}
+                        {isFriend ? friendState.profile.targetRole : state.profile.degree}
                       </div>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-white/[0.04] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] space-y-1 font-mono">
-                      <div className="flex items-center gap-1.5 text-[var(--accent)]">
-                        <Cpu className="w-3 h-3" />
-                        <span>Hardware Profile</span>
+                    {isFriend ? (
+                      <div className="p-2.5 rounded-lg bg-white/[0.04] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] space-y-1 font-mono">
+                        <div className="flex items-center gap-1.5 text-[#60b0d6]">
+                          <Cloud className="w-3 h-3" />
+                          <span>Cloud Career Stack</span>
+                        </div>
+                        <div>Language: {friendState.profile.primaryLanguage}</div>
+                        <div>Primary Cloud: {friendState.profile.primaryCloud}</div>
+                        <div>Roadmaps: {friendState.roadmaps.length}</div>
                       </div>
-                      <div>{state.profile.hardware.cpu}</div>
-                      <div>{state.profile.hardware.gpu}</div>
-                      <div>{state.profile.hardware.ram}</div>
-                    </div>
+                    ) : (
+                      <div className="p-2.5 rounded-lg bg-white/[0.04] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] space-y-1 font-mono">
+                        <div className="flex items-center gap-1.5 text-[var(--accent)]">
+                          <Cpu className="w-3 h-3" />
+                          <span>Hardware Profile</span>
+                        </div>
+                        <div>{state.profile.hardware.cpu}</div>
+                        <div>{state.profile.hardware.gpu}</div>
+                        <div>{state.profile.hardware.ram}</div>
+                      </div>
+                    )}
                     <div className="pt-1 border-t border-[var(--border-subtle)] flex flex-col gap-1">
                       <button
                         type="button"
                         onClick={() => {
-                          navigate('preferences');
+                          switchWorkspace(isFriend ? 'personal' : 'friend');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="text-left text-xs px-2 py-1.5 rounded-lg hover:bg-white/[0.05] text-[var(--accent)] cursor-pointer"
+                      >
+                        Switch to {isFriend ? 'My Workspace' : 'Friend Workspace'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigate(isFriend ? 'friend-preferences' : 'preferences');
                           setProfileMenuOpen(false);
                         }}
                         className="text-left text-xs px-2 py-1.5 rounded-lg hover:bg-white/[0.05] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -598,7 +887,7 @@ export const Layout: React.FC<{ children: React.ReactNode; showNav?: boolean }> 
                       <button
                         type="button"
                         onClick={() => {
-                          navigate('data');
+                          navigate(isFriend ? 'friend-data' : 'data');
                           setProfileMenuOpen(false);
                         }}
                         className="text-left text-xs px-2 py-1.5 rounded-lg hover:bg-white/[0.05] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"

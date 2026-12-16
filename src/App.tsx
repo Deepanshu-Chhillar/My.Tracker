@@ -19,6 +19,34 @@ const AnalyticsView = lazy(() => import('./views/AnalyticsView').then((m) => ({ 
 const ReportsView = lazy(() => import('./views/ReportsView').then((m) => ({ default: m.ReportsView })));
 const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
 
+const FriendDashboardView = lazy(() =>
+  import('./views/friend/FriendDashboardView').then((m) => ({ default: m.FriendDashboardView })),
+);
+const FriendRoadmapView = lazy(() =>
+  import('./views/friend/FriendRoadmapView').then((m) => ({ default: m.FriendRoadmapView })),
+);
+const FriendProjectsView = lazy(() =>
+  import('./views/friend/FriendProjectsView').then((m) => ({ default: m.FriendProjectsView })),
+);
+const FriendCalendarView = lazy(() =>
+  import('./views/friend/FriendCalendarView').then((m) => ({ default: m.FriendCalendarView })),
+);
+const FriendPlannerView = lazy(() =>
+  import('./views/friend/FriendPlannerView').then((m) => ({ default: m.FriendPlannerView })),
+);
+const FriendResourcesView = lazy(() =>
+  import('./views/friend/FriendResourcesView').then((m) => ({ default: m.FriendResourcesView })),
+);
+const FriendAnalyticsView = lazy(() =>
+  import('./views/friend/FriendAnalyticsView').then((m) => ({ default: m.FriendAnalyticsView })),
+);
+const FriendReportsView = lazy(() =>
+  import('./views/friend/FriendReportsView').then((m) => ({ default: m.FriendReportsView })),
+);
+const FriendSettingsView = lazy(() =>
+  import('./views/friend/FriendSettingsView').then((m) => ({ default: m.FriendSettingsView })),
+);
+
 const reduceMotion =
   typeof window !== 'undefined' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -52,6 +80,26 @@ const ActiveView: React.FC<{ revealed: boolean }> = ({ revealed }) => {
     case 'preferences':
     case 'settings':
       return <SettingsView initialTab="preferences" />;
+    case 'friend-dashboard':
+      return <FriendDashboardView />;
+    case 'friend-roadmap':
+      return <FriendRoadmapView />;
+    case 'friend-projects':
+      return <FriendProjectsView />;
+    case 'friend-calendar':
+      return <FriendCalendarView />;
+    case 'friend-planner':
+      return <FriendPlannerView />;
+    case 'friend-resources':
+      return <FriendResourcesView />;
+    case 'friend-analytics':
+      return <FriendAnalyticsView />;
+    case 'friend-reports':
+      return <FriendReportsView />;
+    case 'friend-data':
+      return <FriendSettingsView initialTab="data" />;
+    case 'friend-preferences':
+      return <FriendSettingsView initialTab="preferences" />;
   }
 };
 

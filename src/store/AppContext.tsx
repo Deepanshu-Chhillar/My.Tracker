@@ -4,8 +4,18 @@ import {
   CalendarEvent,
   DailyPlan,
   DsaProblem,
+  FriendCalendarEvent,
+  FriendDailyPlan,
+  FriendPlannerTask,
+  FriendProfile,
+  FriendProjectMilestone,
+  FriendResource,
+  FriendRoadmap,
+  FriendStudySessionLog,
+  FriendWorkspaceState,
   LibraryResource,
   MathTopic,
+  MultiWorkspaceBackup,
   NavSection,
   PlannerTask,
   RoadmapPhase,
@@ -14,8 +24,20 @@ import {
   SopyTask,
   StudySessionLog,
   UserProfile,
+  WorkspaceId,
 } from '../types';
-import { createInitialState, loadAppState, migrateAndValidateState, saveAppState } from './storage';
+import {
+  createInitialFriendState,
+  createInitialState,
+  loadActiveWorkspace,
+  loadAppState,
+  loadFriendState,
+  migrateAndValidateFriendState,
+  migrateAndValidateState,
+  saveActiveWorkspace,
+  saveAppState,
+  saveFriendState,
+} from './storage';
 import { getTodayStr, uid } from '../utils/date';
 
 interface NavigationTarget {
@@ -32,7 +54,10 @@ interface ToastItem {
 }
 
 interface AppContextValue {
+  activeWorkspace: WorkspaceId;
+  switchWorkspace: (workspace: WorkspaceId) => void;
   state: AppState;
+  friendState: FriendWorkspaceState;
   activeSection: NavSection;
   focusedPhaseId: string | null;
   focusedTopicId: string | null;
@@ -96,6 +121,47 @@ interface AppContextValue {
   updateProfile: (patch: Partial<UserProfile>) => void;
   importBackup: (jsonData: unknown) => { ok: boolean; error?: string };
   resetAllData: () => void;
+
+  // Isolated Friend Workspace Actions (Java + Future Cloud Roadmaps)
+  setActiveFriendRoadmap: (roadmapId: string) => void;
+  createFriendRoadmap: (roadmap: FriendRoadmap) => void;
+  deleteFriendRoadmap: (roadmapId: string) => void;
+  updateFriendRoadmapMeta: (roadmapId: string, patch: Partial<Omit<FriendRoadmap, 'id' | 'phases'>>) => void;
+  updateFriendTopic: (roadmapId: string, phaseId: string, topicId: string, patch: Partial<RoadmapTopic>) => void;
+  addFriendTopic: (roadmapId: string, phaseId: string, topic: RoadmapTopic) => void;
+  deleteFriendTopic: (roadmapId: string, phaseId: string, topicId: string) => void;
+  updateFriendPhase: (roadmapId: string, phaseId: string, patch: Partial<RoadmapPhase>) => void;
+  addFriendPhase: (roadmapId: string, phase: RoadmapPhase) => void;
+  deleteFriendPhase: (roadmapId: string, phaseId: string) => void;
+
+  updateFriendProject: (id: string, patch: Partial<FriendProjectMilestone>) => void;
+  toggleFriendProjectDeliverable: (projectId: string, deliverableId: string) => void;
+  addFriendProject: (project: Omit<FriendProjectMilestone, 'id' | 'order'>) => void;
+  deleteFriendProject: (id: string) => void;
+
+  addFriendCalendarEvent: (event: Omit<FriendCalendarEvent, 'id'>) => void;
+  updateFriendCalendarEvent: (id: string, patch: Partial<FriendCalendarEvent>) => void;
+  deleteFriendCalendarEvent: (id: string) => void;
+
+  ensureFriendDailyPlan: (date: string) => FriendDailyPlan;
+  updateFriendDailyPlanMeta: (
+    date: string,
+    patch: Partial<Pick<FriendDailyPlan, 'targetMinutes' | 'notes'>>,
+  ) => void;
+  addFriendPlannerTask: (date: string, task: Omit<FriendPlannerTask, 'id' | 'date'>) => void;
+  updateFriendPlannerTask: (date: string, taskId: string, patch: Partial<FriendPlannerTask>) => void;
+  postponeFriendPlannerTask: (fromDate: string, taskId: string, toDate: string) => void;
+  deleteFriendPlannerTask: (date: string, taskId: string) => void;
+  addFriendStudyLog: (log: Omit<FriendStudySessionLog, 'id' | 'createdAt'>) => void;
+  deleteFriendStudyLog: (id: string) => void;
+
+  addFriendResource: (resource: Omit<FriendResource, 'id' | 'createdAt'>) => void;
+  updateFriendResource: (id: string, patch: Partial<FriendResource>) => void;
+  deleteFriendResource: (id: string) => void;
+
+  updateFriendProfile: (patch: Partial<FriendProfile>) => void;
+  importFriendBackup: (jsonData: unknown) => { ok: boolean; error?: string };
+  resetFriendData: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -119,8 +185,12 @@ function loadUiPrefs(): { theme: 'dark' | 'light'; collapsed: boolean } {
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceId>(() => loadActiveWorkspace());
   const [state, setState] = useState<AppState>(() => loadAppState());
-  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [friendState, setFriendState] = useState<FriendWorkspaceState>(() => loadFriendState());
+  const [activeSection, setActiveSection] = useState<NavSection>(() =>
+    loadActiveWorkspace() === 'friend' ? 'friend-dashboard' : 'dashboard',
+  );
   const [focusedPhaseId, setFocusedPhaseId] = useState<string | null>(null);
   const [focusedTopicId, setFocusedTopicId] = useState<string | null>(null);
   const [focusedMilestoneId, setFocusedMilestoneId] = useState<string | null>(null);
@@ -130,6 +200,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
+  const latestFriendStateRef = useRef(friendState);
+  latestFriendStateRef.current = friendState;
 
   // Debounce expensive JSON.stringify + localStorage writes to prevent typing/click lag,
   // while flushing synchronously on page hide/unload so no edits are lost.
@@ -141,7 +213,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [state]);
 
   useEffect(() => {
-    const flush = () => saveAppState(latestStateRef.current);
+    const timer = window.setTimeout(() => {
+      saveFriendState(friendState);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [friendState]);
+
+  useEffect(() => {
+    const flush = () => {
+      saveAppState(latestStateRef.current);
+      saveFriendState(latestFriendStateRef.current);
+    };
     window.addEventListener('beforeunload', flush);
     window.addEventListener('pagehide', flush);
     return () => {
@@ -182,7 +264,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 3200);
   }, []);
 
+  const switchWorkspace = useCallback(
+    (workspace: WorkspaceId) => {
+      setActiveWorkspace(workspace);
+      saveActiveWorkspace(workspace);
+      setFocusedPhaseId(null);
+      setFocusedTopicId(null);
+      setFocusedMilestoneId(null);
+      setActiveSection((cur) => {
+        if (workspace === 'friend') {
+          if (cur.startsWith('friend-')) return cur;
+          const map: Partial<Record<NavSection, NavSection>> = {
+            dashboard: 'friend-dashboard',
+            roadmap: 'friend-roadmap',
+            calendar: 'friend-calendar',
+            planner: 'friend-planner',
+            resources: 'friend-resources',
+            analytics: 'friend-analytics',
+            reports: 'friend-reports',
+            preferences: 'friend-preferences',
+            settings: 'friend-preferences',
+            data: 'friend-data',
+          };
+          return map[cur] ?? 'friend-dashboard';
+        }
+        if (!cur.startsWith('friend-')) return cur;
+        const map: Partial<Record<NavSection, NavSection>> = {
+          'friend-dashboard': 'dashboard',
+          'friend-roadmap': 'roadmap',
+          'friend-calendar': 'calendar',
+          'friend-planner': 'planner',
+          'friend-resources': 'resources',
+          'friend-analytics': 'analytics',
+          'friend-reports': 'reports',
+          'friend-preferences': 'preferences',
+          'friend-data': 'data',
+        };
+        return map[cur] ?? 'dashboard';
+      });
+    },
+    [],
+  );
+
   const navigate = useCallback((target: NavigationTarget | NavSection) => {
+    const nextSection = typeof target === 'string' ? target : target.section;
+    const targetWorkspace: WorkspaceId = nextSection.startsWith('friend-') ? 'friend' : 'personal';
+    setActiveWorkspace((prev) => {
+      if (prev !== targetWorkspace) saveActiveWorkspace(targetWorkspace);
+      return targetWorkspace;
+    });
     if (typeof target === 'string') {
       setActiveSection(target);
       return;
@@ -551,6 +681,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const importBackup = (jsonData: unknown): { ok: boolean; error?: string } => {
+    if (jsonData && typeof jsonData === 'object' && 'workspaceBundle' in jsonData) {
+      const bundle = jsonData as Partial<MultiWorkspaceBackup>;
+      const validMy = migrateAndValidateState(bundle.myWorkspace);
+      const validFriend = migrateAndValidateFriendState(bundle.friendWorkspace);
+      if (!validMy || !validFriend) {
+        return { ok: false, error: 'Invalid multi-workspace backup JSON.' };
+      }
+      setState(validMy);
+      setFriendState(validFriend);
+      return { ok: true };
+    }
     const validated = migrateAndValidateState(jsonData);
     if (!validated) {
       return { ok: false, error: 'Invalid backup file format. Expected valid AI/ML Command Center JSON.' };
@@ -564,9 +705,441 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setState(fresh);
   };
 
+  /* ---------- Isolated Friend Workspace CRUD ---------- */
+
+  const setActiveFriendRoadmap = (roadmapId: string) => {
+    setFriendState((prev) => ({
+      ...prev,
+      activeRoadmapId: prev.roadmaps.some((r) => r.id === roadmapId)
+        ? roadmapId
+        : prev.activeRoadmapId,
+    }));
+  };
+
+  const createFriendRoadmap = (roadmap: FriendRoadmap) => {
+    setFriendState((prev) => ({
+      ...prev,
+      roadmaps: [...prev.roadmaps, roadmap],
+      activeRoadmapId: roadmap.id,
+    }));
+  };
+
+  const deleteFriendRoadmap = (roadmapId: string) => {
+    setFriendState((prev) => {
+      if (prev.roadmaps.length <= 1) return prev;
+      const remaining = prev.roadmaps.filter((r) => r.id !== roadmapId);
+      return {
+        ...prev,
+        roadmaps: remaining,
+        activeRoadmapId:
+          prev.activeRoadmapId === roadmapId ? remaining[0].id : prev.activeRoadmapId,
+      };
+    });
+  };
+
+  const updateFriendRoadmapMeta = (
+    roadmapId: string,
+    patch: Partial<Omit<FriendRoadmap, 'id' | 'phases'>>,
+  ) => {
+    setFriendState((prev) => ({
+      ...prev,
+      roadmaps: prev.roadmaps.map((r) => (r.id === roadmapId ? { ...r, ...patch } : r)),
+    }));
+  };
+
+  const updateFriendTopic = (
+    roadmapId: string,
+    phaseId: string,
+    topicId: string,
+    patch: Partial<RoadmapTopic>,
+  ) => {
+    setFriendState((prev) => ({
+      ...prev,
+      roadmaps: prev.roadmaps.map((r) =>
+        r.id !== roadmapId
+          ? r
+          : {
+              ...r,
+              phases: r.phases.map((p) =>
+                p.id !== phaseId
+                  ? p
+                  : {
+                      ...p,
+                      topics: p.topics.map((t) => {
+                        if (t.id !== topicId) return t;
+                        const nextStatus = patch.status ?? t.status;
+                        let completedAt =
+                          patch.completedAt !== undefined ? patch.completedAt : t.completedAt;
+                        if (patch.status === 'Completed' && !completedAt) {
+                          completedAt = new Date().toISOString();
+                        } else if (patch.status && patch.status !== 'Completed') {
+                          completedAt = undefined;
+                        }
+                        return { ...t, ...patch, status: nextStatus, completedAt };
+                      }),
+                    },
+              ),
+            },
+      ),
+    }));
+  };
+
+  const addFriendTopic = (roadmapId: string, phaseId: string, topic: RoadmapTopic) => {
+    setFriendState((prev) => ({
+      ...prev,
+      roadmaps: prev.roadmaps.map((r) =>
+        r.id !== roadmapId
+          ? r
+          : {
+              ...r,
+              phases: r.phases.map((p) =>
+                p.id === phaseId ? { ...p, topics: [...p.topics, topic] } : p,
+              ),
+            },
+      ),
+    }));
+  };
+
+  const deleteFriendTopic = (roadmapId: string, phaseId: string, topicId: string) => {
+    setFriendState((prev) => ({
+      ...prev,
+      roadmaps: prev.roadmaps.map((r) =>
+        r.id !== roadmapId
+          ? r
+          : {
+              ...r,
+              phases: r.phases.map((p) =>
+                p.id !== phaseId
+                  ? {
+                      ...p,
+                      topics: p.topics.map((t) => ({
+                        ...t,
+                        prerequisites: t.prerequisites.filter((pr) => pr !== topicId),
+                      })),
+                    }
+                  : {
+                      ...p,
+                      topics: p.topics
+                        .filter((t) => t.id !== topicId)
+                        .map((t) => ({
+                          ...t,
+                          prerequisites: t.prerequisites.filter((pr) => pr !== topicId),
+                        })),
+                    },
+              ),
+            },
+      ),
+    }));
+  };
+
+  const updateFriendPhase = (
+    roadmapId: string,
+    phaseId: string,
+    patch: Partial<RoadmapPhase>,
+  ) => {
+    setFriendState((prev) => ({
+      ...prev,
+      roadmaps: prev.roadmaps.map((r) =>
+        r.id !== roadmapId
+          ? r
+          : {
+              ...r,
+              phases: r.phases.map((p) => (p.id === phaseId ? { ...p, ...patch } : p)),
+            },
+      ),
+    }));
+  };
+
+  const addFriendPhase = (roadmapId: string, phase: RoadmapPhase) => {
+    setFriendState((prev) => ({
+      ...prev,
+      roadmaps: prev.roadmaps.map((r) =>
+        r.id !== roadmapId ? r : { ...r, phases: [...r.phases, phase] },
+      ),
+    }));
+  };
+
+  const deleteFriendPhase = (roadmapId: string, phaseId: string) => {
+    setFriendState((prev) => ({
+      ...prev,
+      roadmaps: prev.roadmaps.map((r) =>
+        r.id !== roadmapId
+          ? r
+          : { ...r, phases: r.phases.filter((p) => p.id !== phaseId) },
+      ),
+    }));
+  };
+
+  const updateFriendProject = (id: string, patch: Partial<FriendProjectMilestone>) => {
+    setFriendState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => {
+        if (p.id !== id) return p;
+        const nextStatus = patch.status ?? p.status;
+        let completedAt = patch.completedAt !== undefined ? patch.completedAt : p.completedAt;
+        if (patch.status === 'Completed' && !completedAt) {
+          completedAt = new Date().toISOString();
+        } else if (patch.status && patch.status !== 'Completed') {
+          completedAt = undefined;
+        }
+        return { ...p, ...patch, status: nextStatus, completedAt };
+      }),
+    }));
+  };
+
+  const toggleFriendProjectDeliverable = (projectId: string, deliverableId: string) => {
+    setFriendState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id !== projectId
+          ? p
+          : {
+              ...p,
+              deliverables: p.deliverables.map((d) =>
+                d.id === deliverableId ? { ...d, completed: !d.completed } : d,
+              ),
+            },
+      ),
+    }));
+  };
+
+  const addFriendProject = (project: Omit<FriendProjectMilestone, 'id' | 'order'>) => {
+    setFriendState((prev) => {
+      const nextOrder =
+        prev.projects.length > 0 ? Math.max(...prev.projects.map((p) => p.order)) + 1 : 1;
+      const created: FriendProjectMilestone = {
+        ...project,
+        id: uid('fp'),
+        order: nextOrder,
+        completedAt: project.status === 'Completed' ? new Date().toISOString() : undefined,
+      };
+      return { ...prev, projects: [...prev.projects, created] };
+    });
+  };
+
+  const deleteFriendProject = (id: string) => {
+    setFriendState((prev) => ({
+      ...prev,
+      projects: prev.projects.filter((p) => p.id !== id),
+    }));
+  };
+
+  const addFriendCalendarEvent = (event: Omit<FriendCalendarEvent, 'id'>) => {
+    setFriendState((prev) => ({
+      ...prev,
+      calendarEvents: [...prev.calendarEvents, { ...event, id: uid('fev') }],
+    }));
+  };
+
+  const updateFriendCalendarEvent = (id: string, patch: Partial<FriendCalendarEvent>) => {
+    setFriendState((prev) => ({
+      ...prev,
+      calendarEvents: prev.calendarEvents.map((e) => (e.id === id ? { ...e, ...patch } : e)),
+    }));
+  };
+
+  const deleteFriendCalendarEvent = (id: string) => {
+    setFriendState((prev) => ({
+      ...prev,
+      calendarEvents: prev.calendarEvents.filter((e) => e.id !== id),
+    }));
+  };
+
+  const ensureFriendDailyPlan = (date: string): FriendDailyPlan => {
+    return (
+      friendState.dailyPlans[date] ?? {
+        date,
+        targetMinutes: 120,
+        notes: '',
+        tasks: [],
+      }
+    );
+  };
+
+  const updateFriendDailyPlanMeta = (
+    date: string,
+    patch: Partial<Pick<FriendDailyPlan, 'targetMinutes' | 'notes'>>,
+  ) => {
+    setFriendState((prev) => {
+      const existing = prev.dailyPlans[date] ?? {
+        date,
+        targetMinutes: 120,
+        notes: '',
+        tasks: [],
+      };
+      return {
+        ...prev,
+        dailyPlans: {
+          ...prev.dailyPlans,
+          [date]: { ...existing, ...patch },
+        },
+      };
+    });
+  };
+
+  const addFriendPlannerTask = (date: string, task: Omit<FriendPlannerTask, 'id' | 'date'>) => {
+    const newTask: FriendPlannerTask = { ...task, id: uid('fpt'), date };
+    setFriendState((prev) => {
+      const existing = prev.dailyPlans[date] ?? {
+        date,
+        targetMinutes: 120,
+        notes: '',
+        tasks: [],
+      };
+      return {
+        ...prev,
+        dailyPlans: {
+          ...prev.dailyPlans,
+          [date]: { ...existing, tasks: [...existing.tasks, newTask] },
+        },
+      };
+    });
+  };
+
+  const updateFriendPlannerTask = (
+    date: string,
+    taskId: string,
+    patch: Partial<FriendPlannerTask>,
+  ) => {
+    setFriendState((prev) => {
+      const existing = prev.dailyPlans[date];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        dailyPlans: {
+          ...prev.dailyPlans,
+          [date]: {
+            ...existing,
+            tasks: existing.tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t)),
+          },
+        },
+      };
+    });
+  };
+
+  const postponeFriendPlannerTask = (fromDate: string, taskId: string, toDate: string) => {
+    setFriendState((prev) => {
+      const source = prev.dailyPlans[fromDate];
+      if (!source) return prev;
+      const task = source.tasks.find((t) => t.id === taskId);
+      if (!task) return prev;
+      const target = prev.dailyPlans[toDate] ?? {
+        date: toDate,
+        targetMinutes: 120,
+        notes: '',
+        tasks: [],
+      };
+      const movedTask: FriendPlannerTask = {
+        ...task,
+        date: toDate,
+        completed: false,
+        postponedFrom: task.postponedFrom ?? fromDate,
+      };
+      return {
+        ...prev,
+        dailyPlans: {
+          ...prev.dailyPlans,
+          [fromDate]: { ...source, tasks: source.tasks.filter((t) => t.id !== taskId) },
+          [toDate]: { ...target, tasks: [...target.tasks, movedTask] },
+        },
+      };
+    });
+  };
+
+  const deleteFriendPlannerTask = (date: string, taskId: string) => {
+    setFriendState((prev) => {
+      const existing = prev.dailyPlans[date];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        dailyPlans: {
+          ...prev.dailyPlans,
+          [date]: {
+            ...existing,
+            tasks: existing.tasks.filter((t) => t.id !== taskId),
+          },
+        },
+      };
+    });
+  };
+
+  const addFriendStudyLog = (log: Omit<FriendStudySessionLog, 'id' | 'createdAt'>) => {
+    const newLog: FriendStudySessionLog = {
+      ...log,
+      id: uid('flog'),
+      createdAt: new Date().toISOString(),
+    };
+    setFriendState((prev) => ({ ...prev, studyLogs: [newLog, ...prev.studyLogs] }));
+  };
+
+  const deleteFriendStudyLog = (id: string) => {
+    setFriendState((prev) => ({
+      ...prev,
+      studyLogs: prev.studyLogs.filter((l) => l.id !== id),
+    }));
+  };
+
+  const addFriendResource = (resource: Omit<FriendResource, 'id' | 'createdAt'>) => {
+    const newRes: FriendResource = {
+      ...resource,
+      id: uid('fres'),
+      createdAt: new Date().toISOString(),
+    };
+    setFriendState((prev) => ({ ...prev, resources: [newRes, ...prev.resources] }));
+  };
+
+  const updateFriendResource = (id: string, patch: Partial<FriendResource>) => {
+    setFriendState((prev) => ({
+      ...prev,
+      resources: prev.resources.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    }));
+  };
+
+  const deleteFriendResource = (id: string) => {
+    setFriendState((prev) => ({
+      ...prev,
+      resources: prev.resources.filter((r) => r.id !== id),
+    }));
+  };
+
+  const updateFriendProfile = (patch: Partial<FriendProfile>) => {
+    setFriendState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        ...patch,
+      },
+    }));
+  };
+
+  const importFriendBackup = (jsonData: unknown): { ok: boolean; error?: string } => {
+    if (jsonData && typeof jsonData === 'object' && 'workspaceBundle' in jsonData) {
+      const bundle = jsonData as Partial<MultiWorkspaceBackup>;
+      const validFriend = migrateAndValidateFriendState(bundle.friendWorkspace);
+      if (!validFriend) {
+        return { ok: false, error: 'Invalid friend workspace backup inside bundle JSON.' };
+      }
+      setFriendState(validFriend);
+      return { ok: true };
+    }
+    const validated = migrateAndValidateFriendState(jsonData);
+    if (!validated) {
+      return { ok: false, error: 'Invalid backup file format. Expected Friend Workspace JSON.' };
+    }
+    setFriendState(validated);
+    return { ok: true };
+  };
+
+  const resetFriendData = () => {
+    setFriendState(createInitialFriendState());
+  };
+
   const contextValue = useMemo<AppContextValue>(
     () => ({
+      activeWorkspace,
+      switchWorkspace,
       state,
+      friendState,
       activeSection,
       focusedPhaseId,
       focusedTopicId,
@@ -614,9 +1187,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateProfile,
       importBackup,
       resetAllData,
+      setActiveFriendRoadmap,
+      createFriendRoadmap,
+      deleteFriendRoadmap,
+      updateFriendRoadmapMeta,
+      updateFriendTopic,
+      addFriendTopic,
+      deleteFriendTopic,
+      updateFriendPhase,
+      addFriendPhase,
+      deleteFriendPhase,
+      updateFriendProject,
+      toggleFriendProjectDeliverable,
+      addFriendProject,
+      deleteFriendProject,
+      addFriendCalendarEvent,
+      updateFriendCalendarEvent,
+      deleteFriendCalendarEvent,
+      ensureFriendDailyPlan,
+      updateFriendDailyPlanMeta,
+      addFriendPlannerTask,
+      updateFriendPlannerTask,
+      postponeFriendPlannerTask,
+      deleteFriendPlannerTask,
+      addFriendStudyLog,
+      deleteFriendStudyLog,
+      addFriendResource,
+      updateFriendResource,
+      deleteFriendResource,
+      updateFriendProfile,
+      importFriendBackup,
+      resetFriendData,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, activeSection, focusedPhaseId, focusedTopicId, focusedMilestoneId, uiPrefs, toasts],
+    [
+      activeWorkspace,
+      state,
+      friendState,
+      activeSection,
+      focusedPhaseId,
+      focusedTopicId,
+      focusedMilestoneId,
+      uiPrefs,
+      toasts,
+    ],
   );
 
   return (

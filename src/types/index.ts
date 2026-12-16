@@ -1,4 +1,6 @@
-export type NavSection =
+export type WorkspaceId = 'personal' | 'friend';
+
+export type PersonalNavSection =
   | 'dashboard'
   | 'roadmap'
   | 'math'
@@ -12,6 +14,20 @@ export type NavSection =
   | 'preferences'
   | 'data'
   | 'settings';
+
+export type FriendNavSection =
+  | 'friend-dashboard'
+  | 'friend-roadmap'
+  | 'friend-projects'
+  | 'friend-calendar'
+  | 'friend-planner'
+  | 'friend-resources'
+  | 'friend-analytics'
+  | 'friend-reports'
+  | 'friend-preferences'
+  | 'friend-data';
+
+export type NavSection = PersonalNavSection | FriendNavSection;
 
 export type TopicStatus = 'Not Started' | 'Learning' | 'Practising' | 'Completed';
 export type TopicPriority = 'Essential' | 'Important' | 'Advanced';
@@ -28,6 +44,7 @@ export interface RoadmapTopic {
   module: string;
   subtopics: string[];
   status: TopicStatus;
+  needsRevision?: boolean;
   priority: TopicPriority;
   estimatedHours: number;
   prerequisites: string[]; // Topic IDs
@@ -237,5 +254,162 @@ export interface AppState {
   dailyPlans: Record<string, DailyPlan>;
   studyLogs: StudySessionLog[];
   resources: LibraryResource[];
+}
+
+/* ---------- Isolated Friend Workspace (Java + Cloud Career Track) ---------- */
+
+export type FriendLearningCategory =
+  | 'Java'
+  | 'Spring Boot'
+  | 'AWS & Cloud'
+  | 'DevOps'
+  | 'Linux & Networking'
+  | 'Project';
+
+export type FriendRoadmapCategory =
+  | 'Java & Backend'
+  | 'Cloud'
+  | 'DevOps'
+  | 'Linux & Networking'
+  | 'System Design'
+  | 'Custom';
+
+export interface FriendRoadmap {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: FriendRoadmapCategory;
+  description: string;
+  isPrimary?: boolean;
+  pinnedPhaseId?: string;
+  createdAt: string;
+  phases: RoadmapPhase[];
+}
+
+export type FriendProjectStatus = 'Not Started' | 'In Progress' | 'Completed';
+
+export interface FriendProjectDeliverable {
+  id: string;
+  text: string;
+  completed: boolean;
+}
+
+export interface FriendProjectMilestone {
+  id: string;
+  order: number;
+  title: string;
+  description: string;
+  roadmapId: string;
+  linkedPhaseNumber?: number;
+  techStack: string[];
+  status: FriendProjectStatus;
+  githubUrl: string;
+  documentationUrl: string;
+  notes: string;
+  deliverables: FriendProjectDeliverable[];
+  completedAt?: string;
+}
+
+export type FriendCalendarEventKind =
+  | 'Study Session'
+  | 'Task Deadline'
+  | 'Exam Date'
+  | 'Project Session';
+
+export interface FriendCalendarEvent {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  startTime?: string;
+  endTime?: string;
+  durationMinutes: number;
+  category: FriendLearningCategory;
+  kind: FriendCalendarEventKind;
+  completed: boolean;
+  linkedTopicId?: string;
+  notes: string;
+}
+
+export interface FriendPlannerTask {
+  id: string;
+  date: string; // YYYY-MM-DD
+  title: string;
+  category: FriendLearningCategory;
+  estimatedMinutes: number;
+  actualMinutes: number;
+  completed: boolean;
+  postponedFrom?: string;
+  linkedLabel?: string;
+  notes: string;
+}
+
+export interface FriendDailyPlan {
+  date: string; // YYYY-MM-DD
+  targetMinutes: number;
+  notes: string;
+  tasks: FriendPlannerTask[];
+}
+
+export interface FriendStudySessionLog {
+  id: string;
+  date: string; // YYYY-MM-DD
+  category: FriendLearningCategory;
+  durationMinutes: number;
+  title: string;
+  linkedTopicId?: string;
+  createdAt: string;
+}
+
+export type FriendResourceType =
+  | 'YouTube Course'
+  | 'Documentation'
+  | 'Tutorial'
+  | 'GitHub Repo'
+  | 'Course'
+  | 'Personal Note';
+
+export interface FriendResource {
+  id: string;
+  title: string;
+  creator: string;
+  url: string;
+  type: FriendResourceType;
+  category: FriendLearningCategory | 'General';
+  roadmapId?: string;
+  linkedTopicIds: string[];
+  completed: boolean;
+  bookmarked: boolean;
+  notes: string;
+  createdAt: string;
+}
+
+export interface FriendProfile {
+  name: string;
+  targetRole: string;
+  primaryLanguage: string;
+  primaryCloud: string;
+  weeklyStudyGoalHours: number;
+  pinnedRoadmapId?: string;
+}
+
+export interface FriendWorkspaceState {
+  schemaVersion: number;
+  lastUpdated: string;
+  profile: FriendProfile;
+  activeRoadmapId: string;
+  roadmaps: FriendRoadmap[];
+  projects: FriendProjectMilestone[];
+  calendarEvents: FriendCalendarEvent[];
+  dailyPlans: Record<string, FriendDailyPlan>;
+  studyLogs: FriendStudySessionLog[];
+  resources: FriendResource[];
+}
+
+export interface MultiWorkspaceBackup {
+  workspaceBundle: true;
+  schemaVersion: number;
+  exportedAt: string;
+  myWorkspace: AppState;
+  friendWorkspace: FriendWorkspaceState;
 }
 

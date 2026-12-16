@@ -5,7 +5,21 @@ import { INITIAL_PHASES } from '../src/data/roadmapData.ts';
 import { INITIAL_MATH_TOPICS } from '../src/data/mathData.ts';
 import { DSA_TOPICS, INITIAL_DSA_PROBLEMS } from '../src/data/dsaData.ts';
 import { INITIAL_SOPY_MILESTONES, INITIAL_SOPY_TASKS, SOPY_COMPONENTS } from '../src/data/sopyData.ts';
-import { createInitialState, migrateAndValidateState } from '../src/store/storage.ts';
+import {
+  FRIEND_ROADMAP_TEMPLATES,
+  INITIAL_FRIEND_PROJECTS,
+  INITIAL_FRIEND_RESOURCES,
+  INITIAL_JAVA_CLOUD_PHASES,
+  KUNAL_OOP_PLAYLIST_URL,
+  TELUSKO_JAVA_PLAYLIST_URL,
+  instantiateTemplateRoadmap,
+} from '../src/data/friendCloudData.ts';
+import {
+  createInitialFriendState,
+  createInitialState,
+  migrateAndValidateFriendState,
+  migrateAndValidateState,
+} from '../src/store/storage.ts';
 import {
   getCurrentStreak,
   getDsaStats,
@@ -15,6 +29,12 @@ import {
   getSopyStats,
   getWeeklyStudyHours,
 } from '../src/utils/metrics.ts';
+import {
+  getFriendAllRoadmapsStats,
+  getFriendCurrentStreak,
+  getFriendProjectStats,
+  getFriendWeeklyStudyHours,
+} from '../src/utils/friendMetrics.ts';
 import { addDays, getTodayStr } from '../src/utils/date.ts';
 
 test('Roadmap has all 10 phases and zero pre-completed topics', () => {
@@ -134,5 +154,120 @@ test('JSON backup validation preserves user edits and rejects invalid payloads',
 
   assert.equal(migrateAndValidateState(null), null);
   assert.equal(migrateAndValidateState({ invalid: true }), null);
+});
+
+test('Friend Java-to-Cloud roadmap has 8 phases, verified links, 8 projects, and zero pre-completed items', () => {
+  assert.equal(INITIAL_JAVA_CLOUD_PHASES.length, 8);
+  assert.equal(INITIAL_FRIEND_PROJECTS.length, 8);
+  assert.equal(INITIAL_JAVA_CLOUD_PHASES[0].title, 'Java Fundamentals');
+  assert.equal(INITIAL_JAVA_CLOUD_PHASES[1].title, 'Object-Oriented Programming in Java');
+  assert.equal(INITIAL_JAVA_CLOUD_PHASES[5].title, 'Cloud Computing Foundations');
+
+  const topicIds = new Set(INITIAL_JAVA_CLOUD_PHASES.flatMap((p) => p.topics.map((t) => t.id)));
+  for (const phase of INITIAL_JAVA_CLOUD_PHASES) {
+    for (const topic of phase.topics) {
+      assert.equal(topic.status, 'Not Started');
+      for (const prereq of topic.prerequisites) {
+        assert.ok(topicIds.has(prereq), `Missing prerequisite ID ${prereq} in ${topic.id}`);
+      }
+    }
+  }
+
+  const teluskoRes = INITIAL_FRIEND_RESOURCES.find((r) => r.url === TELUSKO_JAVA_PLAYLIST_URL);
+  const kunalRes = INITIAL_FRIEND_RESOURCES.find((r) => r.url === KUNAL_OOP_PLAYLIST_URL);
+  assert.ok(teluskoRes, 'Verified Telusko Java playlist should exist in initial resources');
+  assert.ok(kunalRes, 'Verified Kunal Kushwaha OOP playlist should exist in initial resources');
+  for (const res of INITIAL_FRIEND_RESOURCES) {
+    assert.equal(res.completed, false);
+  }
+});
+
+test('Strict workspace analytics isolation: My Workspace vs Friend Workspace never mix', () => {
+  const myState = createInitialState();
+  const friendState = createInitialFriendState();
+  const today = getTodayStr();
+
+  // Friend completes 10 Java topics and logs 4 study hours
+  let completedCount = 0;
+  for (const phase of friendState.roadmaps[0].phases) {
+    for (const topic of phase.topics) {
+      if (completedCount < 10) {
+        topic.status = 'Completed';
+        topic.completedAt = new Date().toISOString();
+        completedCount += 1;
+      }
+    }
+  }
+  friendState.studyLogs.push({
+    id: 'flog-1',
+    date: today,
+    category: 'Java',
+    durationMinutes: 240,
+    title: 'Telusko + Kunal OOP practice',
+    createdAt: new Date().toISOString(),
+  });
+  friendState.projects[0].status = 'Completed';
+  friendState.projects[0].completedAt = new Date().toISOString();
+
+  // Verify Friend analytics reflect +10 topics & +4h, while My Workspace stays 0
+  assert.equal(getFriendAllRoadmapsStats(friendState.roadmaps).completed, 10);
+  assert.equal(getFriendWeeklyStudyHours(friendState, today), 4);
+  assert.equal(getFriendCurrentStreak(friendState, today), 1);
+  assert.equal(getFriendProjectStats(friendState).completed, 1);
+
+  assert.equal(getOverallRoadmapStats(myState.phases).completed, 0);
+  assert.equal(getWeeklyStudyHours(myState, today), 0);
+  assert.equal(getCurrentStreak(myState, today), 0);
+
+  // Now complete 5 AI topics & 3 study hours in My Workspace
+  let aiDone = 0;
+  for (const phase of myState.phases) {
+    for (const topic of phase.topics) {
+      if (aiDone < 5) {
+        topic.status = 'Completed';
+        topic.completedAt = new Date().toISOString();
+        aiDone += 1;
+      }
+    }
+  }
+  myState.studyLogs.push({
+    id: 'log-ai-1',
+    date: today,
+    category: 'AI',
+    durationMinutes: 180,
+    title: 'Python Engineering sprint',
+    createdAt: new Date().toISOString(),
+  });
+
+  // Verify My Workspace updated independently and Friend analytics stayed unchanged at 10 & 4h
+  assert.equal(getOverallRoadmapStats(myState.phases).completed, 5);
+  assert.equal(getWeeklyStudyHours(myState, today), 3);
+  assert.equal(getCurrentStreak(myState, today), 1);
+
+  assert.equal(getFriendAllRoadmapsStats(friendState.roadmaps).completed, 10);
+  assert.equal(getFriendWeeklyStudyHours(friendState, today), 4);
+});
+
+test('Friend Workspace supports adding future Cloud roadmaps with independent progress & valid persistence', () => {
+  const friendState = createInitialFriendState();
+  const awsTpl = FRIEND_ROADMAP_TEMPLATES.find((t) => t.key === 'aws-advanced');
+  assert.ok(awsTpl);
+
+  const awsRoadmap = instantiateTemplateRoadmap(awsTpl, 'roadmap-aws-adv');
+  awsRoadmap.phases[0].topics[0].status = 'Completed';
+  awsRoadmap.phases[0].topics[0].completedAt = new Date().toISOString();
+  friendState.roadmaps.push(awsRoadmap);
+
+  assert.equal(friendState.roadmaps.length, 2);
+  assert.equal(getOverallRoadmapStats(friendState.roadmaps[0].phases).completed, 0);
+  assert.equal(getOverallRoadmapStats(friendState.roadmaps[1].phases).completed, 1);
+  assert.equal(getFriendAllRoadmapsStats(friendState.roadmaps).completed, 1);
+
+  const roundTrip = JSON.parse(JSON.stringify(friendState));
+  const restored = migrateAndValidateFriendState(roundTrip);
+  assert.ok(restored);
+  assert.equal(restored.roadmaps.length, 2);
+  assert.equal(restored.roadmaps[1].phases[0].topics[0].status, 'Completed');
+  assert.equal(migrateAndValidateFriendState(null), null);
 });
 
