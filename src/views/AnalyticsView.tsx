@@ -29,11 +29,22 @@ export const AnalyticsView: React.FC = () => {
   const [hoursRange, setHoursRange] = useState<'weekly' | 'monthly'>('weekly');
 
   const overall = getOverallRoadmapStats(state.phases);
-  const dsaStats = getDsaStats(state);
+  const dsaStats = getDsaStats(state, today);
   const sopyStats = getSopyStats(state);
   const activeDates = getActiveDatesSet(state);
   const streak = getCurrentStreak(state, today);
   const minutesByDate = useMemo(() => getMinutesByDate(state), [state]);
+  const mathDone = state.mathTopics.filter(
+    (m) => m.status === 'Completed' || m.status === 'Already Known',
+  ).length;
+  const readinessDone = (state.portfolioReadiness ?? []).filter((r) => r.completed).length;
+  const readinessTotal = (state.portfolioReadiness ?? []).length;
+  const blockedIssuesCount = state.sopyTasks.filter((t) => {
+    if (t.column === 'Completed') return false;
+    return (t.dependencies ?? []).some(
+      (did) => state.sopyTasks.find((x) => x.id === did)?.column !== 'Completed',
+    );
+  }).length;
 
   const totalStudyHours = useMemo(() => {
     let mins = 0;
@@ -155,22 +166,40 @@ export const AnalyticsView: React.FC = () => {
           </button>
         </div>
 
-        {/* Inline Tabular Telemetry Bar (no repetitive cards) */}
-        <div className="max-w-[1360px] mx-auto mt-5 pt-4 border-t border-[var(--border-subtle)]/70 grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
+        {/* Inline Tabular Telemetry Bar (strictly My Workspace — zero Friend data, zero double counting) */}
+        <div className="max-w-[1360px] mx-auto mt-5 pt-4 border-t border-[var(--border-subtle)]/70 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-xs">
           <div>
-            <div className="text-[var(--text-muted)]">Roadmap Completion</div>
+            <div className="text-[var(--text-muted)]">AI/ML Curriculum</div>
             <div className="text-lg font-mono font-medium text-[var(--text-primary)] mt-0.5 tabular-nums">
               {overall.pct}%{' '}
               <span className="text-[11px] text-[var(--text-muted)]">
-                ({overall.completed}/{overall.total})
+                ({overall.completed}/{overall.total}
+                {overall.skipped > 0 ? `, +${overall.skipped} skip` : ''})
               </span>
             </div>
           </div>
           <div>
-            <div className="text-[var(--text-muted)]">Hours Completed</div>
+            <div className="text-[var(--text-muted)]">SoPY Engineering (v1)</div>
+            <div className="text-lg font-mono font-medium text-amber-300 mt-0.5 tabular-nums">
+              {sopyStats.coreCompletedMilestones}/{sopyStats.coreMilestonesTotal}{' '}
+              <span className="text-[11px] text-[var(--text-muted)]">
+                ({sopyStats.completedTasks}/{sopyStats.totalTasks} issues)
+              </span>
+            </div>
+          </div>
+          <div>
+            <div className="text-[var(--text-muted)]">DSA Pace (Python)</div>
+            <div className="text-lg font-mono font-medium text-emerald-400 mt-0.5 tabular-nums">
+              {dsaStats.solvedCount}{' '}
+              <span className="text-[11px] text-[var(--text-muted)]">
+                ({dsaStats.solvedThisWeek}/{dsaStats.weeklyTarget} wk)
+              </span>
+            </div>
+          </div>
+          <div>
+            <div className="text-[var(--text-muted)]">Maths (Synced)</div>
             <div className="text-lg font-mono font-medium text-[var(--text-primary)] mt-0.5 tabular-nums">
-              {overall.completedHours}h{' '}
-              <span className="text-[11px] text-[var(--text-muted)]">/ {overall.totalHours}h</span>
+              {mathDone}/{state.mathTopics.length}
             </div>
           </div>
           <div>
@@ -181,16 +210,12 @@ export const AnalyticsView: React.FC = () => {
             </div>
           </div>
           <div>
-            <div className="text-[var(--text-muted)]">DSA Solved</div>
-            <div className="text-lg font-mono font-medium text-emerald-400 mt-0.5 tabular-nums">
-              {dsaStats.solvedCount}{' '}
-              <span className="text-[11px] text-[var(--text-muted)]">/ {dsaStats.target}</span>
-            </div>
-          </div>
-          <div>
-            <div className="text-[var(--text-muted)]">SoPY Milestones</div>
+            <div className="text-[var(--text-muted)]">Portfolio Evidence</div>
             <div className="text-lg font-mono font-medium text-[var(--text-primary)] mt-0.5 tabular-nums">
-              {sopyStats.completedMilestones}/{sopyStats.totalMilestones}
+              {readinessDone}/{readinessTotal}{' '}
+              <span className="text-[11px] text-[var(--text-muted)]">
+                ({blockedIssuesCount} blocked)
+              </span>
             </div>
           </div>
         </div>
@@ -206,7 +231,7 @@ export const AnalyticsView: React.FC = () => {
                 AI/ML Phase Progress &amp; Workload Distribution
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Completion percentage across Phases 1–10 (P7 = Inference Engineering, P10 = Research)
+                Completion percentage across Phases 0–8 (separate from linked SoPY issues—never double counted)
               </p>
             </div>
           </div>

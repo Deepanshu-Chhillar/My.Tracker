@@ -1,7 +1,13 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Bot,
+  Briefcase,
+  CalendarDays,
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -10,15 +16,31 @@ import {
   Link2,
   Map as MapIcon,
   Pin,
+  Play,
   Plus,
   Search,
+  SkipForward,
   Trash2,
   X,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
-import { RoadmapPhase, RoadmapTopic, TopicPriority, TopicStatus } from '../types';
-import { getOverallRoadmapStats, getPhaseStats } from '../utils/metrics';
-import { uid } from '../utils/date';
+import { TARGET_AI_ROLES } from '../data/roadmapData';
+import {
+  CurriculumTier,
+  LearningCategory,
+  RoadmapPhase,
+  RoadmapTopic,
+  TopicPriority,
+  TopicStatus,
+} from '../types';
+import {
+  getCurrentPhase,
+  getNextRecommendedTopic,
+  getOverallRoadmapStats,
+  getPhaseStats,
+  isTopicInProgress,
+} from '../utils/metrics';
+import { getTodayStr, uid } from '../utils/date';
 import {
   Drawer,
   EmptyState,
@@ -33,7 +55,7 @@ import {
   selectClass,
 } from '../components/ui';
 
-const STATUS_OPTIONS: TopicStatus[] = ['Not Started', 'Learning', 'Practising', 'Completed'];
+const STATUS_OPTIONS: TopicStatus[] = ['Not Started', 'In Progress', 'Completed', 'Skipped'];
 const PRIORITY_OPTIONS: TopicPriority[] = ['Essential', 'Important', 'Advanced'];
 
 export const RoadmapView: React.FC = () => {
@@ -45,30 +67,50 @@ export const RoadmapView: React.FC = () => {
     updateTopic,
     addTopic,
     deleteTopic,
+    moveTopic,
     updatePhase,
     addPhase,
     updateProfile,
+    addPlannerTask,
+    addCalendarEvent,
+    togglePortfolioReadiness,
+    navigate,
     notify,
   } = useApp();
 
-  const [expandedPhases, setExpandedPhases] = useState<Record<string, boolean>>({ 'phase-1': true });
-  const [selectedTopicRef, setSelectedTopicRef] = useState<{ phaseId: string; topicId: string } | null>(
-    () => {
-      const p1 = state.phases[0];
-      return p1 && p1.topics[0] ? { phaseId: p1.id, topicId: p1.topics[0].id } : null;
-    },
+  const currentPhase = getCurrentPhase(state);
+  const [expandedPhases, setExpandedPhases] = useState<Record<string, boolean>>(() =>
+    currentPhase ? { [currentPhase.id]: true } : { 'phase-0': true },
   );
+  const [selectedTopicRef, setSelectedTopicRef] = useState<{
+    phaseId: string;
+    topicId: string;
+  } | null>(() => {
+    const rec = getNextRecommendedTopic(state.phases, state.profile.lastActiveTopicId);
+    if (rec) return { phaseId: rec.phase.id, topicId: rec.topic.id };
+    const p0 = state.phases[0];
+    return p0 && p0.topics[0] ? { phaseId: p0.id, topicId: p0.topics[0].id } : null;
+  });
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState<string>('All');
+  const [tierFilter, setTierFilter] = useState<'All' | CurriculumTier>('All');
   const [priorityFilter, setPriorityFilter] = useState<string>('All');
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
 
+  const [readinessOpen, setReadinessOpen] = useState(false);
+  const [scheduleTopic, setScheduleTopic] = useState<{ phase: RoadmapPhase; topic: RoadmapTopic } | null>(null);
+  const [scheduleDate, setScheduleDate] = useState(getTodayStr());
+  const [scheduleTime, setScheduleTime] = useState('19:00');
+  const [scheduleMins, setScheduleMins] = useState(45);
+
+  // Add Topic / Phase modals
   const [addTopicPhaseId, setAddTopicPhaseId] = useState<string | null>(null);
   const [newTopicTitle, setNewTopicTitle] = useState('');
   const [newTopicModule, setNewTopicModule] = useState('Core');
   const [newTopicPriority, setNewTopicPriority] = useState<TopicPriority>('Essential');
+  const [newTopicTier, setNewTopicTier] = useState<CurriculumTier>('Core');
   const [newTopicHours, setNewTopicHours] = useState(4);
   const [newTopicTask, setNewTopicTask] = useState('');
 
@@ -76,6 +118,7 @@ export const RoadmapView: React.FC = () => {
   const [addPhaseOpen, setAddPhaseOpen] = useState(false);
   const [newPhaseTitle, setNewPhaseTitle] = useState('');
   const [newPhaseSubtitle, setNewPhaseSubtitle] = useState('');
+  const [newPhaseDuration, setNewPhaseDuration] = useState('2 weeks');
   const [newPhaseGoal, setNewPhaseGoal] = useState('');
   const [newPhaseAssignment, setNewPhaseAssignment] = useState('');
 
@@ -101,7 +144,11 @@ export const RoadmapView: React.FC = () => {
   }, [state.phases]);
 
   const overall = getOverallRoadmapStats(state.phases);
+  const nextRec = getNextRecommendedTopic(state.phases, state.profile.lastActiveTopicId);
   const selectedData = selectedTopicRef ? topicMap.get(selectedTopicRef.topicId) : null;
+
+  const readinessItems = state.portfolioReadiness ?? [];
+  const readinessDoneCount = readinessItems.filter((r) => r.completed).length;
 
   const togglePhase = (id: string) => {
     setExpandedPhases((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -110,6 +157,58 @@ export const RoadmapView: React.FC = () => {
   const selectTopic = (phaseId: string, topicId: string) => {
     setSelectedTopicRef({ phaseId, topicId });
     setMobileInspectorOpen(true);
+  };
+
+  const handleResumeLearning = () => {
+    if (!nextRec) return;
+    setExpandedPhases((prev) => ({ ...prev, [nextRec.phase.id]: true }));
+    selectTopic(nextRec.phase.id, nextRec.topic.id);
+    if (nextRec.topic.status === 'Not Started') {
+      updateTopic(nextRec.phase.id, nextRec.topic.id, { status: 'In Progress' });
+    }
+    notify(`Resuming Phase ${nextRec.phase.phaseNumber}: ${nextRec.topic.title}`);
+  };
+
+  const handleAddTopicToPlanner = (phase: RoadmapPhase, topic: RoadmapTopic) => {
+    const today = getTodayStr();
+    const cat: LearningCategory = phase.phaseNumber >= 5 ? 'ML' : 'AI';
+    addPlannerTask(today, {
+      title: `P${phase.phaseNumber}: ${topic.title}`,
+      category: cat,
+      estimatedMinutes: Math.min(90, Math.max(25, Math.round(topic.estimatedHours * 15))),
+      actualMinutes: 0,
+      completed: false,
+      linkedLabel: `Phase ${phase.phaseNumber}`,
+      linkedTopicId: topic.id,
+      notes: topic.practicalTask,
+    });
+    notify(`Added "${topic.title}" to today's Daily Planner.`);
+  };
+
+  const openScheduleModal = (phase: RoadmapPhase, topic: RoadmapTopic) => {
+    setScheduleTopic({ phase, topic });
+    setScheduleDate(getTodayStr());
+    setScheduleTime('19:00');
+    setScheduleMins(45);
+  };
+
+  const handleConfirmSchedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scheduleTopic) return;
+    const cat: LearningCategory = scheduleTopic.phase.phaseNumber >= 5 ? 'ML' : 'AI';
+    addCalendarEvent({
+      title: `P${scheduleTopic.phase.phaseNumber}: ${scheduleTopic.topic.title}`,
+      date: scheduleDate,
+      startTime: scheduleTime || undefined,
+      durationMinutes: Math.max(15, Number(scheduleMins) || 45),
+      category: cat,
+      kind: 'Study Session',
+      completed: false,
+      linkedTopicId: scheduleTopic.topic.id,
+      notes: scheduleTopic.topic.practicalTask,
+    });
+    notify(`Scheduled "${scheduleTopic.topic.title}" on Calendar (${scheduleDate}).`);
+    setScheduleTopic(null);
   };
 
   const handleCreateTopic = (e: React.FormEvent) => {
@@ -122,8 +221,10 @@ export const RoadmapView: React.FC = () => {
       subtopics: [],
       status: 'Not Started',
       priority: newTopicPriority,
-      estimatedHours: Math.max(1, Number(newTopicHours) || 2),
+      tier: newTopicTier,
+      estimatedHours: Math.max(0.5, Number(newTopicHours) || 2),
       prerequisites: [],
+      isCustom: true,
       notes: '',
       resources: [],
       practicalTask: newTopicTask.trim() || 'Complete practical implementation and verify with tests.',
@@ -134,24 +235,25 @@ export const RoadmapView: React.FC = () => {
     setAddTopicPhaseId(null);
     setNewTopicTitle('');
     setNewTopicTask('');
-    notify('Added topic to roadmap.');
+    notify('Added custom topic to roadmap.');
   };
 
   const handleCreatePhase = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPhaseTitle.trim()) return;
-    const nextNum =
-      state.phases.length > 0 ? Math.max(...state.phases.map((p) => p.phaseNumber)) + 1 : 1;
+    const canonicalCount = state.phases.filter((p) => p.id !== 'phase-legacy').length;
+    const nextNum = canonicalCount;
     const phase: RoadmapPhase = {
       id: uid('phase'),
       phaseNumber: nextNum,
       title: newPhaseTitle.trim(),
       subtitle: newPhaseSubtitle.trim() || 'Custom learning phase',
+      estimatedDuration: newPhaseDuration.trim() || '2 weeks',
       goal: newPhaseGoal.trim() || 'Define phase mastery goal',
       technologies: [],
-      practicalAssignment: newPhaseAssignment.trim() || 'Complete capstone project for this phase.',
+      practicalAssignment: newPhaseAssignment.trim() || 'Complete practical project for this phase.',
       milestoneTitle: `Phase ${nextNum} Milestone`,
-      completionCriteria: ['All essential topics completed', 'Practical assignment verified'],
+      completionCriteria: ['All core topics completed', 'Practical assignment verified'],
       topics: [],
     };
     addPhase(phase);
@@ -164,25 +266,49 @@ export const RoadmapView: React.FC = () => {
     notify('Added new learning phase.');
   };
 
+  const hasActiveFilter =
+    statusFilter !== 'All' ||
+    tierFilter !== 'All' ||
+    priorityFilter !== 'All' ||
+    deferredSearch.trim().length > 0;
+
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* Top Toolbar */}
-      <div className="px-5 sm:px-6 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-main)] flex flex-col gap-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2.5">
+      {/* Structured Top Header & Resume Action */}
+      <div className="px-5 sm:px-6 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-main)] flex flex-col gap-3.5">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-lg font-medium text-[var(--text-primary)]">
-                AI/ML Engineering Roadmap
+                AI/ML &amp; Applied Agents Curriculum
               </h1>
               <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)] tabular-nums">
-                {overall.completed}/{overall.total} · {overall.pct}%
+                {overall.completed}/{overall.total} completed · {overall.pct}%
+              </span>
+              {overall.skipped > 0 && (
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/[0.04] text-[var(--text-secondary)] border border-[var(--border-subtle)] tabular-nums">
+                  {overall.skipped} skipped (already known)
+                </span>
+              )}
+              <span className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
+                Core {overall.coreCompleted}/{overall.coreTotal} ({overall.corePct}%) ·{' '}
+                {overall.remainingHours}h remaining
               </span>
             </div>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
-              {overall.completedHours}h / {overall.totalHours}h across {state.phases.length} sequential phases · Select any topic to inspect notes &amp; resources
+            <p className="text-xs text-[var(--text-secondary)]">
+              Python → Applied AI → RAG → SoPY Agents → Maths + Data → Classical ML → PyTorch → Transformers → Inference &amp; MLOps · DSA runs in parallel
             </p>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setReadinessOpen(true)}
+              className={btnSecondaryClass}
+            >
+              <Briefcase className="w-3.5 h-3.5 text-[var(--accent)]" />
+              Job Readiness ({readinessDoneCount}/{readinessItems.length})
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -201,54 +327,140 @@ export const RoadmapView: React.FC = () => {
               <Plus className="w-3.5 h-3.5" />
               Add Phase
             </button>
+            {nextRec && (
+              <button type="button" onClick={handleResumeLearning} className={btnPrimaryClass}>
+                <Play className="w-3.5 h-3.5" />
+                Resume Learning
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
-          <div className="relative flex-1 max-w-md">
+        {/* Active Phase & Next Recommended Bar */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 rounded-xl bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] text-xs">
+          <div className="lg:col-span-5 flex items-center justify-between gap-3 lg:border-r lg:border-[var(--border-subtle)] lg:pr-4">
+            <div className="min-w-0">
+              <div className="font-mono text-[10px] uppercase text-[var(--text-muted)]">
+                Current Phase
+              </div>
+              <div className="text-[var(--text-primary)] font-medium truncate mt-0.5">
+                {currentPhase
+                  ? `Phase ${currentPhase.phaseNumber}: ${currentPhase.title}`
+                  : 'All Core Phases Complete'}
+              </div>
+              {currentPhase?.estimatedDuration && (
+                <div className="text-[11px] font-mono text-[var(--text-secondary)] mt-0.5">
+                  Est. {currentPhase.estimatedDuration} · {currentPhase.jobRelevance ?? 'Core Track'}
+                </div>
+              )}
+            </div>
+            {currentPhase && (
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedPhases((prev) => ({ ...prev, [currentPhase.id]: true }))
+                }
+                className="text-[11px] font-mono text-[var(--accent)] hover:underline shrink-0 cursor-pointer"
+              >
+                Focus →
+              </button>
+            )}
+          </div>
+
+          <div className="lg:col-span-7 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="font-mono text-[10px] uppercase text-[var(--accent)]">
+                Next Recommended Topic
+              </div>
+              {nextRec ? (
+                <div className="text-[var(--text-primary)] truncate mt-0.5">
+                  <span className="font-medium">{nextRec.topic.title}</span>
+                  <span className="text-[var(--text-muted)] ml-2 font-mono text-[11px]">
+                    (P{nextRec.phase.phaseNumber} · {nextRec.topic.estimatedHours}h ·{' '}
+                    {nextRec.topic.tier ?? 'Core'})
+                  </span>
+                </div>
+              ) : (
+                <div className="text-emerald-400 mt-0.5">All canonical topics completed or skipped!</div>
+              )}
+            </div>
+            {nextRec && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleAddTopicToPlanner(nextRec.phase, nextRec.topic)}
+                  className={`${btnSecondaryClass} text-[11px] py-1 px-2.5`}
+                >
+                  + Planner
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpandedPhases((prev) => ({ ...prev, [nextRec.phase.id]: true }));
+                    selectTopic(nextRec.phase.id, nextRec.topic.id);
+                  }}
+                  className={`${btnSecondaryClass} text-[11px] py-1 px-2.5 text-[var(--accent)]`}
+                >
+                  Inspect Topic
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Search & Filters */}
+        <div className="flex flex-wrap gap-2 items-center">
+          <div className="relative flex-1 min-w-[200px] max-w-md">
             <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search topics, subtopics, technologies..."
+              placeholder="Search topics, AST, PyTorch, SoPY milestones..."
               className={`${inputClass} pl-8 py-1 text-xs`}
             />
           </div>
-          <div className="flex items-center gap-2">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className={`${selectClass} text-xs py-1`}
-              aria-label="Filter by status"
-            >
-              <option value="All">Status: All</option>
-              {STATUS_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-            <select
-              value={priorityFilter}
-              onChange={(e) => setPriorityFilter(e.target.value)}
-              className={`${selectClass} text-xs py-1`}
-              aria-label="Filter by priority"
-            >
-              <option value="All">Priority: All</option>
-              {PRIORITY_OPTIONS.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className={`${selectClass} text-xs py-1`}
+            aria-label="Filter by status"
+          >
+            <option value="All">Status: All</option>
+            {STATUS_OPTIONS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <select
+            value={tierFilter}
+            onChange={(e) => setTierFilter(e.target.value as 'All' | CurriculumTier)}
+            className={`${selectClass} text-xs py-1`}
+            aria-label="Filter Core or Optional"
+          >
+            <option value="All">Scope: Core + Optional</option>
+            <option value="Core">Core Only</option>
+            <option value="Optional">Optional Only</option>
+          </select>
+          <select
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value)}
+            className={`${selectClass} text-xs py-1`}
+            aria-label="Filter by priority"
+          >
+            <option value="All">Priority: All</option>
+            {PRIORITY_OPTIONS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
-      {/* Split Workspace: Vertical Timeline (Left) + Dedicated Topic Inspector (Right) */}
+      {/* Split Workspace: Vertical Phase Timeline (Left) + Topic Inspector (Right) */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-        {/* Timeline Journey Pane */}
         <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-6">
           <div className="relative pl-6 sm:pl-8 space-y-6">
             <div className="absolute left-[11px] sm:left-[15px] top-3 bottom-3 w-px bg-[var(--border-subtle)]" />
@@ -256,31 +468,34 @@ export const RoadmapView: React.FC = () => {
             {state.phases.map((phase) => {
               const stats = getPhaseStats(phase);
               const isPinned = state.profile.pinnedPhaseId === phase.id;
+              const isCurrent = currentPhase?.id === phase.id;
               const query = deferredSearch.trim().toLowerCase();
 
               const filteredTopics = phase.topics.filter((t) => {
-                if (statusFilter !== 'All' && t.status !== statusFilter) return false;
+                if (statusFilter !== 'All') {
+                  if (statusFilter === 'In Progress') {
+                    if (!isTopicInProgress(t)) return false;
+                  } else if (t.status !== statusFilter) {
+                    return false;
+                  }
+                }
+                if (tierFilter !== 'All' && (t.tier ?? 'Core') !== tierFilter) return false;
                 if (priorityFilter !== 'All' && t.priority !== priorityFilter) return false;
                 if (query) {
                   const hay = `${t.title} ${t.module} ${t.subtopics.join(' ')} ${t.practicalTask}`.toLowerCase();
-                  if (!hay.includes(query) && !phase.title.toLowerCase().includes(query)) return false;
+                  if (!hay.includes(query) && !phase.title.toLowerCase().includes(query)) {
+                    return false;
+                  }
                 }
                 return true;
               });
 
-              const hasActiveFilter =
-                statusFilter !== 'All' || priorityFilter !== 'All' || query.length > 0;
               if (hasActiveFilter && filteredTopics.length === 0) return null;
 
               const isExpanded = hasActiveFilter ? true : !!expandedPhases[phase.id];
-              const phaseDone = stats.total > 0 && stats.completed === stats.total;
-              const phaseActive =
-                isPinned ||
-                stats.learning > 0 ||
-                stats.practising > 0 ||
-                (stats.completed > 0 && !phaseDone);
+              const phaseDone = stats.total > 0 && stats.completed + stats.skipped === stats.total && stats.completed > 0;
+              const phaseActive = isCurrent || isPinned || stats.inProgress > 0;
 
-              // Group filtered topics by module
               const moduleGroups = Array.from(
                 filteredTopics.reduce((acc, topic) => {
                   const list = acc.get(topic.module) ?? [];
@@ -290,8 +505,15 @@ export const RoadmapView: React.FC = () => {
                 }, new Map<string, RoadmapTopic[]>()),
               );
 
+              const linkedMilestones = (phase.linkedSopyMilestones ?? [])
+                .map((id) => state.sopyMilestones.find((m) => m.id === id))
+                .filter((m): m is NonNullable<typeof m> => Boolean(m));
+
               return (
-                <section key={phase.id} className="relative pb-5 border-b border-[var(--border-subtle)] last:border-b-0">
+                <section
+                  key={phase.id}
+                  className="relative pb-5 border-b border-[var(--border-subtle)] last:border-b-0"
+                >
                   {/* Timeline Node */}
                   <div
                     className={`absolute -left-6 sm:-left-8 top-0.5 w-6 h-6 rounded-full border flex items-center justify-center text-[10px] font-mono z-10 ${
@@ -302,7 +524,7 @@ export const RoadmapView: React.FC = () => {
                         : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-muted)]'
                     }`}
                   >
-                    {phaseDone ? <Check className="w-3 h-3" /> : phase.phaseNumber}
+                    {phaseDone ? <Check className="w-3 h-3" /> : `P${phase.phaseNumber}`}
                   </div>
 
                   {/* Phase Header */}
@@ -322,11 +544,23 @@ export const RoadmapView: React.FC = () => {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <h2 className="text-sm sm:text-base font-medium text-[var(--text-primary)]">
-                            Phase {phase.phaseNumber}: {phase.title}
+                            {phase.id === 'phase-legacy'
+                              ? phase.title
+                              : `Phase ${phase.phaseNumber} — ${phase.title}`}
                           </h2>
+                          {isCurrent && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent-border)]">
+                              Current
+                            </span>
+                          )}
+                          {phase.estimatedDuration && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.04] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+                              {phase.estimatedDuration}
+                            </span>
+                          )}
                           {phase.isOptionalForInitialJob && (
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
-                              Specialization
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
+                              {phase.id === 'phase-legacy' ? 'Legacy Archive' : 'Post-Intern ML / Scale'}
                             </span>
                           )}
                           {isPinned && (
@@ -335,15 +569,18 @@ export const RoadmapView: React.FC = () => {
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">{phase.subtitle}</p>
+                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                          {phase.subtitle}
+                        </p>
                       </div>
                     </button>
 
                     <div className="flex items-center gap-2.5 shrink-0 pl-6 sm:pl-0">
-                      <div className="w-28">
+                      <div className="w-32">
                         <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-secondary)] mb-1 tabular-nums">
                           <span>
                             {stats.completed}/{stats.total}
+                            {stats.skipped > 0 ? ` (+${stats.skipped} skip)` : ''}
                           </span>
                           <span>{stats.pct}%</span>
                         </div>
@@ -370,7 +607,7 @@ export const RoadmapView: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        title="Edit phase"
+                        title="Edit phase duration & details"
                         onClick={() => setEditingPhase(phase)}
                         className="p-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
@@ -382,19 +619,46 @@ export const RoadmapView: React.FC = () => {
                   {/* Expanded Phase Body */}
                   {isExpanded && (
                     <div className="mt-4 pl-6 space-y-4">
-                      {/* Phase Brief */}
+                      {phase.phaseNumber === 3 && (
+                        <div className="flex items-start justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[var(--accent)]/10 border border-[var(--accent)]/35 text-xs">
+                          <div className="flex items-start gap-2">
+                            <Briefcase className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-medium text-[var(--text-primary)]">
+                                Internship Checkpoint:
+                              </span>{' '}
+                              <span className="text-[var(--text-secondary)]">
+                                Start Applied AI / LLM App / Agent internship applications as soon as your Phase 3 SoPY agent demo works—do not wait for Phases 4–8 to finish.
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setReadinessOpen(true)}
+                            className="font-mono text-[11px] text-[var(--accent)] hover:underline shrink-0 cursor-pointer"
+                          >
+                            Checklist →
+                          </button>
+                        </div>
+                      )}
+
                       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 text-xs border-l-2 border-[var(--border-subtle)] pl-3.5">
                         <div>
                           <div className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
-                            Goal
+                            Objective &amp; Job Relevance
                           </div>
                           <p className="text-[var(--text-secondary)] mt-0.5 leading-relaxed">
                             {phase.goal}
                           </p>
+                          {phase.jobRelevance && (
+                            <p className="text-[11px] font-mono text-[var(--accent)] mt-1">
+                              Role fit: {phase.jobRelevance}
+                            </p>
+                          )}
                         </div>
                         <div>
                           <div className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
-                            Practical Assignment
+                            Practical Exercise
                           </div>
                           <p className="text-[var(--text-secondary)] mt-0.5 leading-relaxed">
                             {phase.practicalAssignment}
@@ -419,34 +683,44 @@ export const RoadmapView: React.FC = () => {
                         </div>
                       )}
 
-                      {phase.technologies.length > 0 && (
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap gap-1.5">
-                            {phase.technologies.map((tech) => (
-                              <span
-                                key={tech}
-                                className="px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[11px]"
-                              >
-                                {tech}
-                              </span>
-                            ))}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setAddTopicPhaseId(phase.id)}
-                            className={`${btnSecondaryClass} text-xs py-1 px-2.5`}
-                          >
-                            <Plus className="w-3 h-3" />
-                            Add Topic
-                          </button>
+                      {/* Technologies + Connected SoPY Milestones */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {linkedMilestones.map((ms) => (
+                            <button
+                              key={ms.id}
+                              type="button"
+                              onClick={() => navigate({ section: 'sopy', milestoneId: ms.id })}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--accent-muted)] border border-[var(--accent-border)] text-[var(--accent)] text-[11px] font-mono hover:underline cursor-pointer"
+                            >
+                              <Bot className="w-3 h-3" />
+                              SoPY {ms.code}: {ms.title}
+                            </button>
+                          ))}
+                          {phase.technologies.map((tech) => (
+                            <span
+                              key={tech}
+                              className="px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[11px]"
+                            >
+                              {tech}
+                            </span>
+                          ))}
                         </div>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => setAddTopicPhaseId(phase.id)}
+                          className={`${btnSecondaryClass} text-xs py-1 px-2.5`}
+                        >
+                          <Plus className="w-3 h-3" />
+                          Add Topic
+                        </button>
+                      </div>
 
-                      {/* Module-grouped Topic List */}
+                      {/* Module-grouped Topics */}
                       {filteredTopics.length === 0 ? (
                         <EmptyState
-                          title="No topics in this phase"
-                          description="Add a topic to track progress and hours."
+                          title="No topics match current filters"
+                          description="Adjust filters or add a topic to this phase."
                         />
                       ) : (
                         <div className="space-y-3">
@@ -458,9 +732,13 @@ export const RoadmapView: React.FC = () => {
                               <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-lg bg-[var(--bg-surface)] overflow-hidden">
                                 {modTopics.map((topic) => {
                                   const isSelected = selectedTopicRef?.topicId === topic.id;
-                                  const unmetPrereqs = topic.prerequisites.filter(
-                                    (pid) => topicMap.get(pid)?.topic.status !== 'Completed',
-                                  );
+                                  const unmetPrereqs = topic.prerequisites.filter((pid) => {
+                                    const pt = topicMap.get(pid)?.topic.status;
+                                    return pt !== 'Completed' && pt !== 'Skipped';
+                                  });
+                                  const isSkipped = topic.status === 'Skipped';
+                                  const isCore = (topic.tier ?? 'Core') === 'Core';
+                                  const sopyBadge = topic.linkedSopyMilestoneIds?.[0]?.toUpperCase();
                                   return (
                                     <div
                                       key={topic.id}
@@ -488,14 +766,33 @@ export const RoadmapView: React.FC = () => {
                                           className={`text-xs sm:text-[13px] font-medium truncate ${
                                             topic.status === 'Completed'
                                               ? 'line-through text-[var(--text-muted)]'
+                                              : isSkipped
+                                              ? 'text-[var(--text-muted)] italic'
                                               : 'text-[var(--text-primary)]'
                                           }`}
                                         >
                                           {topic.title}
                                         </span>
+                                        <span
+                                          className={`hidden sm:inline-block px-1.5 py-0.5 rounded text-[9px] font-mono border shrink-0 ${
+                                            isCore
+                                              ? 'border-[var(--accent-border)] text-[var(--accent)] bg-[var(--accent)]/8'
+                                              : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+                                          }`}
+                                        >
+                                          {isCore ? 'Core' : 'Optional'}
+                                        </span>
+                                        {topic.linkedMathTopicIds && topic.linkedMathTopicIds.length > 0 && (
+                                          <span
+                                            title="Synced with Mathematics Tracker"
+                                            className="hidden md:inline-block px-1.5 py-0.5 rounded text-[9px] font-mono border border-white/10 text-[var(--text-secondary)] shrink-0"
+                                          >
+                                            Math Sync
+                                          </span>
+                                        )}
                                       </div>
 
-                                      <div className="flex items-center gap-2 shrink-0">
+                                      <div className="flex items-center gap-1.5 shrink-0">
                                         {unmetPrereqs.length > 0 && (
                                           <span
                                             title={`${unmetPrereqs.length} prerequisite(s) pending`}
@@ -504,12 +801,67 @@ export const RoadmapView: React.FC = () => {
                                             <AlertTriangle className="w-3 h-3" />
                                           </span>
                                         )}
+                                        {sopyBadge && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              navigate({
+                                                section: 'sopy',
+                                                milestoneId: topic.linkedSopyMilestoneIds?.[0],
+                                              });
+                                            }}
+                                            title={`Linked to SoPY ${sopyBadge}`}
+                                            className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-amber-300 text-[10px] font-mono hover:underline cursor-pointer"
+                                          >
+                                            {sopyBadge}
+                                          </button>
+                                        )}
+                                        {!hasActiveFilter && topic.isCustom && (
+                                          <div
+                                            className="hidden sm:flex items-center"
+                                            onClick={(e) => e.stopPropagation()}
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() => moveTopic(phase.id, topic.id, 'up')}
+                                              title="Move up"
+                                              className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                                            >
+                                              <ArrowUp className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => moveTopic(phase.id, topic.id, 'down')}
+                                              title="Move down"
+                                              className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                                            >
+                                              <ArrowDown className="w-3 h-3" />
+                                            </button>
+                                          </div>
+                                        )}
                                         <span className="hidden sm:inline-block text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
                                           {topic.estimatedHours}h
                                         </span>
-                                        <PriorityBadge priority={topic.priority} />
+                                        <button
+                                          type="button"
+                                          title={isSkipped ? 'Unskip topic' : 'Skip (already known)'}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            updateTopic(phase.id, topic.id, {
+                                              status: isSkipped ? 'Not Started' : 'Skipped',
+                                            });
+                                          }}
+                                          className={`p-1 rounded border cursor-pointer ${
+                                            isSkipped
+                                              ? 'bg-white/[0.08] border-[var(--border-strong)] text-[var(--text-primary)]'
+                                              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                          }`}
+                                        >
+                                          <SkipForward className="w-3 h-3" />
+                                        </button>
                                         <select
-                                          value={topic.status}
+                                          value={isTopicInProgress(topic) ? 'In Progress' : topic.status}
                                           onClick={(e) => e.stopPropagation()}
                                           onChange={(e) =>
                                             updateTopic(phase.id, topic.id, {
@@ -542,8 +894,8 @@ export const RoadmapView: React.FC = () => {
           </div>
         </div>
 
-        {/* Dedicated Right Topic Inspector Pane (Desktop) */}
-        <aside className="hidden lg:flex lg:w-[400px] xl:w-[440px] shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex-col sticky top-14 h-[calc(100vh-3.5rem)]">
+        {/* Dedicated Right Topic Inspector */}
+        <aside className="hidden lg:flex lg:w-[410px] xl:w-[450px] shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex-col sticky top-14 h-[calc(100vh-3.5rem)]">
           {selectedData ? (
             <>
               <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
@@ -569,6 +921,8 @@ export const RoadmapView: React.FC = () => {
                   phase={selectedData.phase}
                   topic={selectedData.topic}
                   topicMap={topicMap}
+                  sopyMilestones={state.sopyMilestones}
+                  sopyTasks={state.sopyTasks}
                   onUpdate={(patch) =>
                     updateTopic(selectedData.phase.id, selectedData.topic.id, patch)
                   }
@@ -576,6 +930,12 @@ export const RoadmapView: React.FC = () => {
                     setExpandedPhases((prev) => ({ ...prev, [phaseId]: true }));
                     selectTopic(phaseId, topicId);
                   }}
+                  onOpenSopy={(milestoneId) => navigate({ section: 'sopy', milestoneId })}
+                  onOpenMath={() => navigate('math')}
+                  onAddPlanner={() =>
+                    handleAddTopicToPlanner(selectedData.phase, selectedData.topic)
+                  }
+                  onSchedule={() => openScheduleModal(selectedData.phase, selectedData.topic)}
                   onDelete={() => {
                     deleteTopic(selectedData.phase.id, selectedData.topic.id);
                     setSelectedTopicRef(null);
@@ -589,14 +949,14 @@ export const RoadmapView: React.FC = () => {
               <MapIcon className="w-6 h-6 text-[var(--text-muted)] mb-2" />
               <div className="text-sm font-medium text-[var(--text-primary)]">Topic Inspector</div>
               <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-xs">
-                Click any topic in the timeline to inspect subtopics, prerequisites, practical tasks, notes, and resource links.
+                Click any topic to view prerequisites, linked SoPY tasks, synced Math items, practical tasks, and Planner/Calendar scheduling.
               </p>
             </div>
           )}
         </aside>
       </div>
 
-      {/* Mobile Slide-Over Topic Inspector */}
+      {/* Mobile Drawer Inspector */}
       <div className="lg:hidden">
         <Drawer
           open={mobileInspectorOpen && !!selectedData}
@@ -613,6 +973,8 @@ export const RoadmapView: React.FC = () => {
               phase={selectedData.phase}
               topic={selectedData.topic}
               topicMap={topicMap}
+              sopyMilestones={state.sopyMilestones}
+              sopyTasks={state.sopyTasks}
               onUpdate={(patch) =>
                 updateTopic(selectedData.phase.id, selectedData.topic.id, patch)
               }
@@ -620,6 +982,12 @@ export const RoadmapView: React.FC = () => {
                 setExpandedPhases((prev) => ({ ...prev, [phaseId]: true }));
                 selectTopic(phaseId, topicId);
               }}
+              onOpenSopy={(milestoneId) => navigate({ section: 'sopy', milestoneId })}
+              onOpenMath={() => navigate('math')}
+              onAddPlanner={() =>
+                handleAddTopicToPlanner(selectedData.phase, selectedData.topic)
+              }
+              onSchedule={() => openScheduleModal(selectedData.phase, selectedData.topic)}
               onDelete={() => {
                 deleteTopic(selectedData.phase.id, selectedData.topic.id);
                 setSelectedTopicRef(null);
@@ -631,8 +999,127 @@ export const RoadmapView: React.FC = () => {
         </Drawer>
       </div>
 
+      {/* Evidence-Based Portfolio & Internship Readiness Modal */}
+      <Modal
+        open={readinessOpen}
+        onClose={() => setReadinessOpen(false)}
+        title="Internship & Portfolio Evidence Checklist"
+        maxWidth="max-w-2xl"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+            No fake “job ready %”. Start applying during <strong>Phase 3</strong> once the core SoPY demo is reproducible and verifiable against the criteria below.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {TARGET_AI_ROLES.map((role) => (
+              <span
+                key={role}
+                className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/[0.04] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+              >
+                {role}
+              </span>
+            ))}
+          </div>
+          <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl overflow-hidden bg-[var(--bg-surface)] max-h-80 overflow-y-auto">
+            {readinessItems.map((item) => (
+              <label
+                key={item.id}
+                className="flex items-start gap-3 px-3.5 py-2.5 cursor-pointer hover:bg-white/[0.03]"
+              >
+                <input
+                  type="checkbox"
+                  checked={item.completed}
+                  onChange={() => togglePortfolioReadiness(item.id)}
+                  className="mt-0.5 rounded accent-[#c8ff4d] cursor-pointer"
+                />
+                <div className="min-w-0">
+                  <div
+                    className={`text-xs font-medium ${
+                      item.completed
+                        ? 'line-through text-[var(--text-muted)]'
+                        : 'text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {item.label}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                    {item.description}
+                  </div>
+                </div>
+              </label>
+            ))}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Schedule Topic on Calendar Modal */}
+      <Modal
+        open={!!scheduleTopic}
+        onClose={() => setScheduleTopic(null)}
+        title="Schedule Study Session on Calendar"
+      >
+        {scheduleTopic && (
+          <form onSubmit={handleConfirmSchedule} className="space-y-3.5">
+            <div className="text-xs text-[var(--text-secondary)]">
+              Topic:{' '}
+              <span className="text-[var(--text-primary)] font-medium">
+                Phase {scheduleTopic.phase.phaseNumber} — {scheduleTopic.topic.title}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-xs text-[var(--text-secondary)] mb-1">Date</label>
+                <input
+                  type="date"
+                  required
+                  value={scheduleDate}
+                  onChange={(e) => setScheduleDate(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--text-secondary)] mb-1">Start</label>
+                <input
+                  type="time"
+                  value={scheduleTime}
+                  onChange={(e) => setScheduleTime(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--text-secondary)] mb-1">Minutes</label>
+                <input
+                  type="number"
+                  min={15}
+                  step={15}
+                  value={scheduleMins}
+                  onChange={(e) => setScheduleMins(Number(e.target.value))}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setScheduleTopic(null)}
+                className={btnSecondaryClass}
+              >
+                Cancel
+              </button>
+              <button type="submit" className={btnPrimaryClass}>
+                Schedule Event
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
       {/* Add Topic Modal */}
-      <Modal open={!!addTopicPhaseId} onClose={() => setAddTopicPhaseId(null)} title="Add Roadmap Topic">
+      <Modal
+        open={!!addTopicPhaseId}
+        onClose={() => setAddTopicPhaseId(null)}
+        title="Add Roadmap Topic"
+      >
         <form onSubmit={handleCreateTopic} className="space-y-3.5">
           <div>
             <label className="block text-xs text-[var(--text-secondary)] mb-1">Topic Title</label>
@@ -641,11 +1128,11 @@ export const RoadmapView: React.FC = () => {
               required
               value={newTopicTitle}
               onChange={(e) => setNewTopicTitle(e.target.value)}
-              placeholder="e.g. Structured Concurrency in Python"
+              placeholder="e.g. Tree-sitter Multi-Language AST Parsing"
               className={inputClass}
             />
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div>
               <label className="block text-xs text-[var(--text-secondary)] mb-1">Module</label>
               <input
@@ -654,6 +1141,17 @@ export const RoadmapView: React.FC = () => {
                 onChange={(e) => setNewTopicModule(e.target.value)}
                 className={inputClass}
               />
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--text-secondary)] mb-1">Scope</label>
+              <select
+                value={newTopicTier}
+                onChange={(e) => setNewTopicTier(e.target.value as CurriculumTier)}
+                className={`${selectClass} w-full`}
+              >
+                <option value="Core">Core</option>
+                <option value="Optional">Optional</option>
+              </select>
             </div>
             <div>
               <label className="block text-xs text-[var(--text-secondary)] mb-1">Priority</label>
@@ -673,8 +1171,8 @@ export const RoadmapView: React.FC = () => {
               <label className="block text-xs text-[var(--text-secondary)] mb-1">Est. Hours</label>
               <input
                 type="number"
-                min={1}
-                max={200}
+                min={0.5}
+                step={0.5}
                 value={newTopicHours}
                 onChange={(e) => setNewTopicHours(Number(e.target.value))}
                 className={inputClass}
@@ -692,7 +1190,11 @@ export const RoadmapView: React.FC = () => {
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setAddTopicPhaseId(null)} className={btnSecondaryClass}>
+            <button
+              type="button"
+              onClick={() => setAddTopicPhaseId(null)}
+              className={btnSecondaryClass}
+            >
               Cancel
             </button>
             <button type="submit" className={btnPrimaryClass}>
@@ -725,16 +1227,27 @@ export const RoadmapView: React.FC = () => {
       {/* Add Phase Modal */}
       <Modal open={addPhaseOpen} onClose={() => setAddPhaseOpen(false)} title="Add Learning Phase">
         <form onSubmit={handleCreatePhase} className="space-y-3.5">
-          <div>
-            <label className="block text-xs text-[var(--text-secondary)] mb-1">Phase Title</label>
-            <input
-              type="text"
-              required
-              value={newPhaseTitle}
-              onChange={(e) => setNewPhaseTitle(e.target.value)}
-              placeholder="e.g. Custom Evaluation Systems"
-              className={inputClass}
-            />
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-2">
+              <label className="block text-xs text-[var(--text-secondary)] mb-1">Phase Title</label>
+              <input
+                type="text"
+                required
+                value={newPhaseTitle}
+                onChange={(e) => setNewPhaseTitle(e.target.value)}
+                placeholder="e.g. Custom Agent Benchmarks"
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--text-secondary)] mb-1">Est. Duration</label>
+              <input
+                type="text"
+                value={newPhaseDuration}
+                onChange={(e) => setNewPhaseDuration(e.target.value)}
+                className={inputClass}
+              />
+            </div>
           </div>
           <div>
             <label className="block text-xs text-[var(--text-secondary)] mb-1">Subtitle</label>
@@ -755,7 +1268,9 @@ export const RoadmapView: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block text-xs text-[var(--text-secondary)] mb-1">Practical Assignment</label>
+            <label className="block text-xs text-[var(--text-secondary)] mb-1">
+              Practical Assignment
+            </label>
             <textarea
               rows={2}
               value={newPhaseAssignment}
@@ -781,10 +1296,28 @@ const TopicDetailEditor: React.FC<{
   phase: RoadmapPhase;
   topic: RoadmapTopic;
   topicMap: Map<string, { phase: RoadmapPhase; topic: RoadmapTopic }>;
+  sopyMilestones: { id: string; code: string; title: string }[];
+  sopyTasks: { id: string; milestoneId: string; title: string; column: string; linkedTopicIds?: string[] }[];
   onUpdate: (patch: Partial<RoadmapTopic>) => void;
   onJumpTopic: (phaseId: string, topicId: string) => void;
+  onOpenSopy: (milestoneId?: string) => void;
+  onOpenMath: () => void;
+  onAddPlanner: () => void;
+  onSchedule: () => void;
   onDelete: () => void;
-}> = ({ topic, topicMap, onUpdate, onJumpTopic, onDelete }) => {
+}> = ({
+  topic,
+  topicMap,
+  sopyMilestones,
+  sopyTasks,
+  onUpdate,
+  onJumpTopic,
+  onOpenSopy,
+  onOpenMath,
+  onAddPlanner,
+  onSchedule,
+  onDelete,
+}) => {
   const [resTitle, setResTitle] = useState('');
   const [resUrl, setResUrl] = useState('');
   const [newSubtopic, setNewSubtopic] = useState('');
@@ -802,18 +1335,98 @@ const TopicDetailEditor: React.FC<{
     setResUrl('');
   };
 
+  const relatedTasks = sopyTasks.filter(
+    (t) =>
+      topic.linkedSopyTaskIds?.includes(t.id) || t.linkedTopicIds?.includes(topic.id),
+  );
+  const relatedMilestones = sopyMilestones.filter((m) =>
+    topic.linkedSopyMilestoneIds?.includes(m.id),
+  );
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2">
           <StatusBadge status={topic.status} />
           <PriorityBadge priority={topic.priority} />
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+            {topic.tier ?? 'Core'}
+          </span>
         </div>
         <button type="button" onClick={onDelete} className={`${btnDangerClass} py-1 px-2 text-xs`}>
           <Trash2 className="w-3.5 h-3.5" />
           Delete
         </button>
       </div>
+
+      {/* Connected Quick Actions: Planner & Calendar */}
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={onAddPlanner} className={`${btnSecondaryClass} justify-center text-xs`}>
+          <CheckSquare className="w-3.5 h-3.5 text-[var(--accent)]" />
+          Add to Daily Planner
+        </button>
+        <button type="button" onClick={onSchedule} className={`${btnSecondaryClass} justify-center text-xs`}>
+          <CalendarDays className="w-3.5 h-3.5 text-[var(--accent)]" />
+          Schedule Session
+        </button>
+      </div>
+
+      {/* Linked Mathematics Note */}
+      {topic.linkedMathTopicIds && topic.linkedMathTopicIds.length > 0 && (
+        <div className="p-2.5 rounded-lg bg-white/[0.03] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+          <span className="text-[var(--text-secondary)]">
+            Completion syncs with Mathematics tracker ({topic.linkedMathTopicIds.length} topic
+            {topic.linkedMathTopicIds.length > 1 ? 's' : ''}).
+          </span>
+          <button
+            type="button"
+            onClick={onOpenMath}
+            className="font-mono text-[var(--accent)] hover:underline shrink-0 cursor-pointer"
+          >
+            Maths →
+          </button>
+        </div>
+      )}
+
+      {/* Linked SoPY Milestones & Tasks */}
+      {(relatedMilestones.length > 0 || relatedTasks.length > 0) && (
+        <div className="p-3 rounded-lg bg-amber-500/8 border border-amber-500/25 space-y-2">
+          <div className="text-[10px] font-mono uppercase text-amber-300">
+            Connected SoPY Engineering
+          </div>
+          {relatedMilestones.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {relatedMilestones.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onOpenSopy(m.id)}
+                  className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[11px] font-mono text-amber-200 hover:underline cursor-pointer"
+                >
+                  {m.code}: {m.title}
+                </button>
+              ))}
+            </div>
+          )}
+          {relatedTasks.length > 0 && (
+            <div className="space-y-1">
+              {relatedTasks.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onOpenSopy(t.milestoneId)}
+                  className="w-full text-left flex items-center justify-between text-xs text-[var(--text-primary)] hover:text-amber-300 cursor-pointer"
+                >
+                  <span className="truncate">→ {t.title}</span>
+                  <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0 ml-2">
+                    {t.column}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
@@ -836,11 +1449,11 @@ const TopicDetailEditor: React.FC<{
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div>
           <label className="block text-xs text-[var(--text-secondary)] mb-1">Status</label>
           <select
-            value={topic.status}
+            value={isTopicInProgress(topic) ? 'In Progress' : topic.status}
             onChange={(e) => onUpdate({ status: e.target.value as TopicStatus })}
             className={`${selectClass} w-full text-xs`}
           >
@@ -849,6 +1462,17 @@ const TopicDetailEditor: React.FC<{
                 {s}
               </option>
             ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs text-[var(--text-secondary)] mb-1">Scope</label>
+          <select
+            value={topic.tier ?? 'Core'}
+            onChange={(e) => onUpdate({ tier: e.target.value as CurriculumTier })}
+            className={`${selectClass} w-full text-xs`}
+          >
+            <option value="Core">Core</option>
+            <option value="Optional">Optional</option>
           </select>
         </div>
         <div>
@@ -880,7 +1504,7 @@ const TopicDetailEditor: React.FC<{
 
       <div>
         <label className="block text-xs text-[var(--text-secondary)] mb-1.5">
-          Prerequisites (never auto-completed)
+          Prerequisites (non-blocking guide)
         </label>
         {topic.prerequisites.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)]">No prerequisites.</p>
@@ -889,7 +1513,8 @@ const TopicDetailEditor: React.FC<{
             {topic.prerequisites.map((pid) => {
               const target = topicMap.get(pid);
               if (!target) return null;
-              const done = target.topic.status === 'Completed';
+              const done =
+                target.topic.status === 'Completed' || target.topic.status === 'Skipped';
               return (
                 <button
                   key={pid}
@@ -956,7 +1581,7 @@ const TopicDetailEditor: React.FC<{
       </div>
 
       <div>
-        <label className="block text-xs text-[var(--text-secondary)] mb-1">Practical Task</label>
+        <label className="block text-xs text-[var(--text-secondary)] mb-1">Practical Exercise</label>
         <textarea
           rows={2}
           value={topic.practicalTask}
@@ -1041,6 +1666,7 @@ const PhaseEditor: React.FC<{
 }> = ({ phase, onSave, onCancel }) => {
   const [title, setTitle] = useState(phase.title);
   const [subtitle, setSubtitle] = useState(phase.subtitle);
+  const [estimatedDuration, setEstimatedDuration] = useState(phase.estimatedDuration ?? '');
   const [goal, setGoal] = useState(phase.goal);
   const [practicalAssignment, setPracticalAssignment] = useState(phase.practicalAssignment);
   const [hardwareNote, setHardwareNote] = useState(phase.hardwareNote ?? '');
@@ -1051,6 +1677,7 @@ const PhaseEditor: React.FC<{
     onSave({
       title: title.trim() || phase.title,
       subtitle: subtitle.trim(),
+      estimatedDuration: estimatedDuration.trim() || undefined,
       goal: goal.trim(),
       practicalAssignment: practicalAssignment.trim(),
       hardwareNote: hardwareNote.trim() || undefined,
@@ -1063,25 +1690,32 @@ const PhaseEditor: React.FC<{
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3.5">
-      <div>
-        <label className="block text-xs text-[var(--text-secondary)] mb-1">Phase Title</label>
-        <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
+      <div className="grid grid-cols-3 gap-3">
+        <div className="col-span-2">
+          <label className="block text-xs text-[var(--text-secondary)] mb-1">Phase Title</label>
+          <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
+        </div>
+        <div>
+          <label className="block text-xs text-[var(--text-secondary)] mb-1">Est. Duration</label>
+          <input
+            type="text"
+            value={estimatedDuration}
+            onChange={(e) => setEstimatedDuration(e.target.value)}
+            placeholder="e.g. 2–3 weeks"
+            className={inputClass}
+          />
+        </div>
       </div>
       <div>
         <label className="block text-xs text-[var(--text-secondary)] mb-1">Subtitle</label>
-        <input
-          type="text"
-          value={subtitle}
-          onChange={(e) => setSubtitle(e.target.value)}
-          className={inputClass}
-        />
+        <input type="text" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} className={inputClass} />
       </div>
       <div>
-        <label className="block text-xs text-[var(--text-secondary)] mb-1">Goal</label>
+        <label className="block text-xs text-[var(--text-secondary)] mb-1">Objective</label>
         <textarea rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} className={inputClass} />
       </div>
       <div>
-        <label className="block text-xs text-[var(--text-secondary)] mb-1">Practical Assignment</label>
+        <label className="block text-xs text-[var(--text-secondary)] mb-1">Practical Exercise</label>
         <textarea
           rows={2}
           value={practicalAssignment}

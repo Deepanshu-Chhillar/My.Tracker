@@ -18,6 +18,7 @@ import {
   MultiWorkspaceBackup,
   NavSection,
   PlannerTask,
+  PortfolioReadinessItem,
   RoadmapPhase,
   RoadmapTopic,
   SopyKanbanColumn,
@@ -76,6 +77,7 @@ interface AppContextValue {
   updateTopic: (phaseId: string, topicId: string, patch: Partial<RoadmapTopic>) => void;
   addTopic: (phaseId: string, topic: RoadmapTopic) => void;
   deleteTopic: (phaseId: string, topicId: string) => void;
+  moveTopic: (phaseId: string, topicId: string, direction: 'up' | 'down') => void;
   updatePhase: (phaseId: string, patch: Partial<RoadmapPhase>) => void;
   addPhase: (phase: RoadmapPhase) => void;
   deletePhase: (phaseId: string) => void;
@@ -109,8 +111,13 @@ interface AppContextValue {
   updatePlannerTask: (date: string, taskId: string, patch: Partial<PlannerTask>) => void;
   postponePlannerTask: (fromDate: string, taskId: string, toDate: string) => void;
   deletePlannerTask: (date: string, taskId: string) => void;
+  applyDailyPlanPreset: (date: string, mode: 'balanced' | 'exam') => void;
   addStudyLog: (log: Omit<StudySessionLog, 'id' | 'createdAt'>) => void;
   deleteStudyLog: (id: string) => void;
+
+  // Portfolio Readiness
+  togglePortfolioReadiness: (id: string) => void;
+  updatePortfolioReadiness: (id: string, patch: Partial<PortfolioReadinessItem>) => void;
 
   // Resource Library actions
   addResource: (resource: Omit<LibraryResource, 'id' | 'createdAt'>) => void;
@@ -329,17 +336,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setFocusedMilestoneId(null);
   }, []);
 
-  // Roadmap CRUD
+  // Roadmap CRUD (with bidirectional Math sync & lastActiveTopicId tracking)
   const updateTopic = (phaseId: string, topicId: string, patch: Partial<RoadmapTopic>) => {
-    setState((prev) => ({
-      ...prev,
-      phases: prev.phases.map((p) =>
+    setState((prev) => {
+      let linkedMathIdsToSync: string[] = [];
+      let syncedMathStatus: MathTopic['status'] | null = null;
+      if (patch.status) {
+        if (patch.status === 'Completed') syncedMathStatus = 'Completed';
+        else if (patch.status === 'Skipped') syncedMathStatus = 'Already Known';
+        else if (
+          patch.status === 'In Progress' ||
+          patch.status === 'Learning' ||
+          patch.status === 'Practising'
+        ) {
+          syncedMathStatus = 'Learning';
+        } else {
+          syncedMathStatus = 'Not Started';
+        }
+      }
+
+      const nextPhases = prev.phases.map((p) =>
         p.id !== phaseId
           ? p
           : {
               ...p,
               topics: p.topics.map((t) => {
                 if (t.id !== topicId) return t;
+                if (patch.status && t.linkedMathTopicIds?.length) {
+                  linkedMathIdsToSync = t.linkedMathTopicIds;
+                }
                 const nextStatus = patch.status ?? t.status;
                 let completedAt = patch.completedAt !== undefined ? patch.completedAt : t.completedAt;
                 if (patch.status === 'Completed' && !completedAt) {
@@ -350,8 +375,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 return { ...t, ...patch, status: nextStatus, completedAt };
               }),
             },
-      ),
-    }));
+      );
+
+      const syncSet = new Set(linkedMathIdsToSync);
+      const nextMathTopics =
+        syncSet.size > 0 && syncedMathStatus
+          ? prev.mathTopics.map((m) => {
+              if (!syncSet.has(m.id)) return m;
+              const completedAt =
+                syncedMathStatus === 'Completed' || syncedMathStatus === 'Already Known'
+                  ? m.completedAt ?? new Date().toISOString()
+                  : undefined;
+              return { ...m, status: syncedMathStatus!, completedAt };
+            })
+          : prev.mathTopics;
+
+      const shouldTrackLast =
+        patch.status === 'In Progress' ||
+        patch.status === 'Learning' ||
+        patch.notes !== undefined ||
+        patch.resources !== undefined;
+
+      return {
+        ...prev,
+        phases: nextPhases,
+        mathTopics: nextMathTopics,
+        profile: shouldTrackLast
+          ? { ...prev.profile, lastActiveTopicId: topicId }
+          : prev.profile,
+      };
+    });
   };
 
   const addTopic = (phaseId: string, topic: RoadmapTopic) => {
@@ -386,6 +439,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  const moveTopic = (phaseId: string, topicId: string, direction: 'up' | 'down') => {
+    setState((prev) => ({
+      ...prev,
+      phases: prev.phases.map((p) => {
+        if (p.id !== phaseId) return p;
+        const idx = p.topics.findIndex((t) => t.id === topicId);
+        if (idx === -1) return p;
+        const swapWith = direction === 'up' ? idx - 1 : idx + 1;
+        if (swapWith < 0 || swapWith >= p.topics.length) return p;
+        const nextTopics = [...p.topics];
+        [nextTopics[idx], nextTopics[swapWith]] = [nextTopics[swapWith], nextTopics[idx]];
+        return { ...p, topics: nextTopics };
+      }),
+    }));
+  };
+
   const updatePhase = (phaseId: string, patch: Partial<RoadmapPhase>) => {
     setState((prev) => ({
       ...prev,
@@ -407,11 +476,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
-  // Math CRUD
+  // Math CRUD (synced back to linked Phase 4 roadmap topics)
   const updateMathTopic = (id: string, patch: Partial<MathTopic>) => {
-    setState((prev) => ({
-      ...prev,
-      mathTopics: prev.mathTopics.map((m) => {
+    setState((prev) => {
+      const nextMathTopics = prev.mathTopics.map((m) => {
         if (m.id !== id) return m;
         const nextStatus = patch.status ?? m.status;
         let completedAt = m.completedAt;
@@ -421,8 +489,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           completedAt = undefined;
         }
         return { ...m, ...patch, status: nextStatus, completedAt };
-      }),
-    }));
+      });
+
+      let nextPhases = prev.phases;
+      if (patch.status) {
+        const mathMap = new Map(nextMathTopics.map((m) => [m.id, m]));
+        nextPhases = prev.phases.map((p) => ({
+          ...p,
+          topics: p.topics.map((t) => {
+            if (!t.linkedMathTopicIds || !t.linkedMathTopicIds.includes(id)) return t;
+            const linked = t.linkedMathTopicIds
+              .map((mid) => mathMap.get(mid))
+              .filter((m): m is MathTopic => Boolean(m));
+            if (linked.length === 0) return t;
+            let derivedStatus: RoadmapTopic['status'] = 'Not Started';
+            if (linked.every((m) => m.status === 'Completed')) {
+              derivedStatus = 'Completed';
+            } else if (linked.every((m) => m.status === 'Completed' || m.status === 'Already Known')) {
+              derivedStatus = 'Skipped';
+            } else if (linked.some((m) => m.status === 'Learning' || m.status === 'Practising')) {
+              derivedStatus = 'In Progress';
+            }
+            return {
+              ...t,
+              status: derivedStatus,
+              completedAt:
+                derivedStatus === 'Completed'
+                  ? t.completedAt ?? new Date().toISOString()
+                  : undefined,
+            };
+          }),
+        }));
+      }
+
+      return { ...prev, mathTopics: nextMathTopics, phases: nextPhases };
+    });
   };
 
   const addMathTopic = (topic: MathTopic) => {
@@ -1134,6 +1235,115 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setFriendState(createInitialFriendState());
   };
 
+  const applyDailyPlanPreset = (date: string, mode: 'balanced' | 'exam') => {
+    setState((prev) => {
+      const existing = prev.dailyPlans[date] ?? {
+        date,
+        targetMinutes: mode === 'balanced' ? 150 : 75,
+        notes: '',
+        tasks: [],
+      };
+      const template: Omit<PlannerTask, 'id' | 'date'>[] =
+        mode === 'balanced'
+          ? [
+              {
+                title: 'AI/ML Roadmap Topic Study (40m focus)',
+                category: 'AI',
+                estimatedMinutes: 40,
+                actualMinutes: 0,
+                completed: false,
+                notes: '2.5h balanced block: concept + mini exercise',
+              },
+              {
+                title: 'SoPY Coding Agent Implementation (65m build)',
+                category: 'SoPY',
+                estimatedMinutes: 65,
+                actualMinutes: 0,
+                completed: false,
+                notes: '2.5h balanced block: write code + pytest',
+              },
+              {
+                title: 'DSA Python Problem Practice (25m)',
+                category: 'DSA',
+                estimatedMinutes: 25,
+                actualMinutes: 0,
+                completed: false,
+                notes: '2.5h balanced block: Striver A2Z target (3–5/week)',
+              },
+              {
+                title: 'Notes & Weak-Spot Revision (20m)',
+                category: 'Mathematics',
+                estimatedMinutes: 20,
+                actualMinutes: 0,
+                completed: false,
+                notes: '2.5h balanced block: consolidate pitfalls & recall',
+              },
+            ]
+          : [
+              {
+                title: 'Light Topic / Docs Review (Exam Mode · 30m)',
+                category: 'AI',
+                estimatedMinutes: 30,
+                actualMinutes: 0,
+                completed: false,
+                notes: 'College exam preservation workload',
+              },
+              {
+                title: 'Quick SoPY Maintenance / Notes (25m)',
+                category: 'SoPY',
+                estimatedMinutes: 25,
+                actualMinutes: 0,
+                completed: false,
+                notes: 'Keep codebase warm during exams',
+              },
+              {
+                title: '1 Easy/Review DSA Problem in Python (20m)',
+                category: 'DSA',
+                estimatedMinutes: 20,
+                actualMinutes: 0,
+                completed: false,
+                notes: 'Streak & syntax maintenance',
+              },
+            ];
+
+      const existingTitles = new Set(existing.tasks.map((t) => t.title));
+      const newTasks: PlannerTask[] = template
+        .filter((t) => !existingTitles.has(t.title))
+        .map((t) => ({ ...t, id: uid('pt'), date }));
+
+      return {
+        ...prev,
+        profile: { ...prev.profile, examMode: mode === 'exam' },
+        dailyPlans: {
+          ...prev.dailyPlans,
+          [date]: {
+            ...existing,
+            targetMinutes: mode === 'balanced' ? 150 : 75,
+            tasks: [...existing.tasks, ...newTasks],
+          },
+        },
+      };
+    });
+  };
+
+  const togglePortfolioReadiness = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      portfolioReadiness: (prev.portfolioReadiness ?? []).map((item) =>
+        item.id === id ? { ...item, completed: !item.completed } : item,
+      ),
+    }));
+  };
+
+  const updatePortfolioReadiness = (id: string, patch: Partial<PortfolioReadinessItem>) => {
+    setState((prev) => ({
+      ...prev,
+      portfolioReadiness: (prev.portfolioReadiness ?? []).map((item) =>
+        item.id === id ? { ...item, ...patch } : item,
+      ),
+    }));
+  };
+
   const contextValue = useMemo<AppContextValue>(
     () => ({
       activeWorkspace,
@@ -1156,6 +1366,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateTopic,
       addTopic,
       deleteTopic,
+      moveTopic,
       updatePhase,
       addPhase,
       deletePhase,
@@ -1179,8 +1390,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatePlannerTask,
       postponePlannerTask,
       deletePlannerTask,
+      applyDailyPlanPreset,
       addStudyLog,
       deleteStudyLog,
+      togglePortfolioReadiness,
+      updatePortfolioReadiness,
       addResource,
       updateResource,
       deleteResource,

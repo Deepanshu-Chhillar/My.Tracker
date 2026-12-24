@@ -28,9 +28,10 @@ const DIFFICULTIES: DsaDifficulty[] = ['Easy', 'Medium', 'Hard'];
 const STATUSES: DsaStatus[] = ['Todo', 'Attempted', 'Solved', 'Revisit'];
 
 export const DsaView: React.FC = () => {
-  const { state, updateDsaProblem, addDsaProblem, deleteDsaProblem, notify } = useApp();
+  const { state, updateDsaProblem, addDsaProblem, deleteDsaProblem, updateProfile, notify } =
+    useApp();
   const today = getTodayStr();
-  const stats = getDsaStats(state);
+  const stats = getDsaStats(state, today);
 
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
@@ -126,6 +127,33 @@ export const DsaView: React.FC = () => {
             </div>
             <div className="text-rose-400 text-right">
               H {stats.byDifficulty.Hard.solved}/{stats.byDifficulty.Hard.total}
+            </div>
+          </div>
+          <div className="p-2 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-[var(--text-secondary)]">Weekly Pace (parallel)</span>
+              <span className="font-mono text-[var(--accent)] tabular-nums">
+                {stats.solvedThisWeek}/{stats.weeklyTarget} this wk
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)]">
+              <span>Target / week:</span>
+              <div className="flex items-center gap-1">
+                {[3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => updateProfile({ dsaWeeklyTarget: n })}
+                    className={`px-1.5 py-0.5 rounded font-mono border cursor-pointer ${
+                      stats.weeklyTarget === n
+                        ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
           <button

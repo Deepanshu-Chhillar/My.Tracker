@@ -179,6 +179,37 @@ export const SettingsView: React.FC<{ initialTab?: 'preferences' | 'data' }> = (
                 </div>
                 <div>
                   <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                    DSA Weekly Pace Target (problems/wk)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={25}
+                    value={state.profile.dsaWeeklyTarget ?? 4}
+                    onChange={(e) =>
+                      updateProfile({ dsaWeeklyTarget: Math.max(1, Number(e.target.value) || 4) })
+                    }
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                    Study Workload Mode
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => updateProfile({ examMode: !state.profile.examMode })}
+                    className={`${btnSecondaryClass} w-full`}
+                  >
+                    <span>
+                      {state.profile.examMode
+                        ? 'Exam Mode: Active (Light Schedule)'
+                        : 'Normal Mode (Click for Exam Mode)'}
+                    </span>
+                  </button>
+                </div>
+                <div>
+                  <label className="block text-xs text-[var(--text-secondary)] mb-1">
                     Appearance
                   </label>
                   <button type="button" onClick={toggleTheme} className={`${btnSecondaryClass} w-full`}>

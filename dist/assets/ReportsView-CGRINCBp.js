@@ -1,0 +1,25 @@
+import{u as N,b as P,c as S,g as R,I as C,G as T,n as M,q as D,f,j as e,d as E,e as H,P as L}from"./index-q3SKdZIO.js";import{a as A,ac as O,D as B}from"./vendor-icons-CCLEGHbF.js";import"./vendor-recharts-AnsOOdLx.js";import"./vendor-gsap-D5sVSEMb.js";import"./vendor-motion-9djWtRB6.js";const K=()=>{const{state:s,notify:h}=N(),i=P(),l=S(s.phases),m=R(s),y=C(s,i),v=T(s,i),n=M(s,i),c=D(s),$=s.mathTopics.filter(t=>t.status==="Completed"||t.status==="Already Known").length,x=s.portfolioReadiness??[],g=x.filter(t=>t.completed).length,u=A.useMemo(()=>{const t=s.phases.map(a=>{const r=f(a);return`- Phase ${a.phaseNumber} (${a.title}): ${r.completed}/${r.total} completed${r.skipped>0?`, ${r.skipped} skipped`:""} (${r.pct}%) · ${r.completedHours}h/${r.totalHours}h`}).join(`
+`),o=s.sopyMilestones.map(a=>{const r=a.checklist.filter(p=>p.completed).length,b=s.sopyTasks.filter(p=>p.milestoneId===a.id),w=b.filter(p=>p.column==="Completed").length;return`- ${a.code}: ${a.title} (${r}/${a.checklist.length} checks · ${w}/${b.length} issues)${a.isOptionalForRelease?" [v2 Optional]":""}`}).join(`
+`),d=x.map(a=>`- [${a.completed?"x":" "}] ${a.label}`).join(`
+`);return`# AI/ML Engineering & SoPY Progress Report (${i})
+
+## Executive Summary
+- **Background:** ${s.profile.degree}
+- **Target Role:** ${s.profile.targetRole}
+- **Overall Roadmap (Phases 0–8):** ${l.completed}/${l.total} completed (${l.pct}%)${l.skipped>0?` · ${l.skipped} skipped`:""} — ${l.completedHours}h / ${l.totalHours}h
+- **Active Phase:** ${m?`Phase ${m.phaseNumber} — ${m.title}`:"Complete"}
+- **Weekly Study Time:** ${y}h / ${s.profile.weeklyStudyGoalHours}h goal (${v}d streak)
+- **Mathematics Track (Synced):** ${$}/${s.mathTopics.length} covered
+- **DSA (Striver A2Z Python):** ${n.solvedCount}/${n.target} solved (${n.solvedThisWeek}/${n.weeklyTarget} this week · E:${n.byDifficulty.Easy.solved} M:${n.byDifficulty.Medium.solved} H:${n.byDifficulty.Hard.solved})
+- **SoPY Project (v1 Release Core S0–S11):** ${c.coreCompletedMilestones}/${c.coreMilestonesTotal} core milestones · ${c.completedTasks}/${c.totalTasks} Kanban issues done
+- **Portfolio Evidence Readiness:** ${g}/${x.length} criteria verified
+
+## Roadmap Phases
+${t}
+
+## SoPY Milestones
+${o}
+
+## Portfolio & Application Readiness Evidence
+${d}
+`},[s,i,l,m,y,v,$,n,c,x,g]),k=async()=>{try{await navigator.clipboard.writeText(u),h("Copied Markdown report to clipboard.")}catch{h("Could not copy to clipboard.","error")}},j=()=>{const t=new Blob([u],{type:"text/markdown"}),o=URL.createObjectURL(t),d=document.createElement("a");d.href=o,d.download=`aiml-progress-report-${i}.md`,d.click(),URL.revokeObjectURL(o),h("Downloaded Markdown progress report.")};return e.jsxs("div",{className:"flex-1 flex flex-col",children:[e.jsx("div",{className:"px-5 sm:px-8 pt-6 pb-5 border-b border-[var(--border-subtle)] bg-[var(--bg-main)]",children:e.jsxs("div",{className:"max-w-[1360px] mx-auto flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between",children:[e.jsxs("div",{children:[e.jsx("h1",{className:"text-xl font-medium tracking-tight text-[var(--text-primary)]",children:"Progress Reports"}),e.jsx("p",{className:"text-xs sm:text-sm text-[var(--text-secondary)] mt-0.5",children:"Structured engineering snapshot compiled directly from your saved workspace state."})]}),e.jsxs("div",{className:"flex items-center gap-2",children:[e.jsxs("button",{type:"button",onClick:k,className:E,children:[e.jsx(O,{className:"w-3.5 h-3.5"}),"Copy Markdown"]}),e.jsxs("button",{type:"button",onClick:j,className:H,children:[e.jsx(B,{className:"w-3.5 h-3.5"}),"Export .md"]})]})]})}),e.jsxs("div",{className:"flex-1 max-w-[1360px] w-full mx-auto grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-subtle)]",children:[e.jsxs("div",{className:"px-5 sm:px-8 py-6 space-y-4",children:[e.jsx("h2",{className:"text-sm font-medium text-[var(--text-primary)]",children:"Phase Breakdown"}),e.jsx("div",{className:"space-y-3.5",children:s.phases.map(t=>{const o=f(t);return e.jsxs("div",{className:"space-y-1",children:[e.jsxs("div",{className:"flex items-center justify-between text-xs",children:[e.jsxs("span",{className:"text-[var(--text-primary)] truncate pr-2",children:[e.jsxs("span",{className:"font-mono text-[var(--accent)] mr-1.5",children:["P",t.phaseNumber]}),t.title]}),e.jsxs("span",{className:"font-mono text-[var(--text-secondary)] shrink-0 tabular-nums",children:[o.completed,"/",o.total," (",o.pct,"%)"]})]}),e.jsx(L,{value:o.completed,max:o.total,tone:o.pct===100?"success":"accent"})]},t.id)})})]}),e.jsxs("div",{className:"px-5 sm:px-8 py-6 space-y-4 bg-[var(--bg-sidebar)]/35",children:[e.jsx("h2",{className:"text-sm font-medium text-[var(--text-primary)]",children:"Markdown Preview"}),e.jsx("pre",{className:"p-4 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap max-h-[540px] overflow-y-auto leading-relaxed",children:u})]})]})]})};export{K as ReportsView};

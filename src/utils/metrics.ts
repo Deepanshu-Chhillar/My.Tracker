@@ -1,30 +1,103 @@
-import { AppState, LearningCategory, RoadmapPhase, RoadmapTopic } from '../types';
+import {
+  AppState,
+  LearningCategory,
+  RoadmapPhase,
+  RoadmapTopic,
+  SopyMilestone,
+  SopyTask,
+} from '../types';
 import { addDays, getStartOfWeek, getTodayStr } from './date';
+
+export function isTopicInProgress(t: RoadmapTopic): boolean {
+  return t.status === 'In Progress' || t.status === 'Learning' || t.status === 'Practising';
+}
 
 export function getPhaseStats(phase: RoadmapPhase) {
   const total = phase.topics.length;
   const completed = phase.topics.filter((t) => t.status === 'Completed').length;
-  const learning = phase.topics.filter((t) => t.status === 'Learning').length;
+  const skipped = phase.topics.filter((t) => t.status === 'Skipped').length;
+  const inProgress = phase.topics.filter(isTopicInProgress).length;
+  const learning = phase.topics.filter(
+    (t) => t.status === 'Learning' || t.status === 'In Progress',
+  ).length;
   const practising = phase.topics.filter((t) => t.status === 'Practising').length;
+
+  const coreTopics = phase.topics.filter((t) => (t.tier ?? 'Core') === 'Core');
+  const optionalTopics = phase.topics.filter((t) => (t.tier ?? 'Core') === 'Optional');
+  const coreTotal = coreTopics.length;
+  const coreCompleted = coreTopics.filter((t) => t.status === 'Completed').length;
+  const optionalTotal = optionalTopics.length;
+  const optionalCompleted = optionalTopics.filter((t) => t.status === 'Completed').length;
+
   const totalHours = phase.topics.reduce((acc, t) => acc + t.estimatedHours, 0);
   const completedHours = phase.topics
     .filter((t) => t.status === 'Completed')
     .reduce((acc, t) => acc + t.estimatedHours, 0);
+  const skippedHours = phase.topics
+    .filter((t) => t.status === 'Skipped')
+    .reduce((acc, t) => acc + t.estimatedHours, 0);
+  const remainingHours = Math.max(0, totalHours - completedHours - skippedHours);
+
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-  return { total, completed, learning, practising, totalHours, completedHours, pct };
+  const corePct = coreTotal > 0 ? Math.round((coreCompleted / coreTotal) * 100) : pct;
+
+  return {
+    total,
+    completed,
+    skipped,
+    inProgress,
+    learning,
+    practising,
+    coreTotal,
+    coreCompleted,
+    optionalTotal,
+    optionalCompleted,
+    totalHours,
+    completedHours,
+    skippedHours,
+    remainingHours,
+    pct,
+    corePct,
+  };
 }
 
 export function getOverallRoadmapStats(phases: RoadmapPhase[]) {
   const allTopics = phases.flatMap((p) => p.topics);
   const total = allTopics.length;
   const completed = allTopics.filter((t) => t.status === 'Completed').length;
-  const inProgress = allTopics.filter((t) => t.status === 'Learning' || t.status === 'Practising').length;
+  const skipped = allTopics.filter((t) => t.status === 'Skipped').length;
+  const inProgress = allTopics.filter(isTopicInProgress).length;
+
+  const coreTopics = allTopics.filter((t) => (t.tier ?? 'Core') === 'Core');
+  const coreTotal = coreTopics.length;
+  const coreCompleted = coreTopics.filter((t) => t.status === 'Completed').length;
+
   const totalHours = allTopics.reduce((acc, t) => acc + t.estimatedHours, 0);
   const completedHours = allTopics
     .filter((t) => t.status === 'Completed')
     .reduce((acc, t) => acc + t.estimatedHours, 0);
+  const skippedHours = allTopics
+    .filter((t) => t.status === 'Skipped')
+    .reduce((acc, t) => acc + t.estimatedHours, 0);
+  const remainingHours = Math.max(0, totalHours - completedHours - skippedHours);
+
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-  return { total, completed, inProgress, totalHours, completedHours, pct };
+  const corePct = coreTotal > 0 ? Math.round((coreCompleted / coreTotal) * 100) : pct;
+
+  return {
+    total,
+    completed,
+    skipped,
+    inProgress,
+    coreTotal,
+    coreCompleted,
+    totalHours,
+    completedHours,
+    skippedHours,
+    remainingHours,
+    pct,
+    corePct,
+  };
 }
 
 export function getCurrentPhase(state: AppState): RoadmapPhase | undefined {
@@ -33,37 +106,75 @@ export function getCurrentPhase(state: AppState): RoadmapPhase | undefined {
     if (pinned) return pinned;
   }
   return (
-    state.phases.find((p) => p.topics.some((t) => t.status !== 'Completed')) ??
+    state.phases.find(
+      (p) =>
+        p.id !== 'phase-legacy' &&
+        p.topics.some((t) => t.status !== 'Completed' && t.status !== 'Skipped'),
+    ) ??
+    state.phases.find((p) => p.id !== 'phase-legacy') ??
     state.phases[state.phases.length - 1]
   );
 }
 
 export function getNextRecommendedTopic(
   phases: RoadmapPhase[],
+  lastActiveTopicId?: string,
 ): { phase: RoadmapPhase; topic: RoadmapTopic } | null {
+  const orderedPhases = phases.filter((p) => p.id !== 'phase-legacy');
   const completedIds = new Set(
-    phases.flatMap((p) => p.topics).filter((t) => t.status === 'Completed').map((t) => t.id),
+    phases
+      .flatMap((p) => p.topics)
+      .filter((t) => t.status === 'Completed')
+      .map((t) => t.id),
   );
 
-  // First prioritize something already in Learning / Practising
-  for (const phase of phases) {
-    const active = phase.topics.find((t) => t.status === 'Learning' || t.status === 'Practising');
+  // 1. Resume last active topic if still incomplete & unskipped
+  if (lastActiveTopicId) {
+    for (const phase of orderedPhases) {
+      const match = phase.topics.find(
+        (t) => t.id === lastActiveTopicId && t.status !== 'Completed' && t.status !== 'Skipped',
+      );
+      if (match) return { phase, topic: match };
+    }
+  }
+
+  // 2. Prioritize something already in progress
+  for (const phase of orderedPhases) {
+    const active = phase.topics.find(isTopicInProgress);
     if (active) return { phase, topic: active };
   }
 
-  // Next pick first incomplete topic whose prerequisites are satisfied
-  for (const phase of phases) {
-    const ready = phase.topics.find(
-      (t) => t.status !== 'Completed' && t.prerequisites.every((pr) => completedIds.has(pr)),
+  // 3. Pick first ready incomplete Core topic whose prerequisites are satisfied (Completed or Skipped)
+  const satisfiedIds = new Set(
+    phases
+      .flatMap((p) => p.topics)
+      .filter((t) => t.status === 'Completed' || t.status === 'Skipped')
+      .map((t) => t.id),
+  );
+
+  for (const phase of orderedPhases) {
+    const readyCore = phase.topics.find(
+      (t) =>
+        (t.tier ?? 'Core') === 'Core' &&
+        t.status !== 'Completed' &&
+        t.status !== 'Skipped' &&
+        t.prerequisites.every((pr) => satisfiedIds.has(pr) || completedIds.has(pr)),
     );
-    if (ready) return { phase, topic: ready };
+    if (readyCore) return { phase, topic: readyCore };
   }
 
-  // Fallback: first incomplete topic anywhere
-  for (const phase of phases) {
-    const first = phase.topics.find((t) => t.status !== 'Completed');
+  // 4. Fallback: first incomplete & unskipped topic anywhere in canonical phases
+  for (const phase of orderedPhases) {
+    const first = phase.topics.find((t) => t.status !== 'Completed' && t.status !== 'Skipped');
     if (first) return { phase, topic: first };
   }
+
+  // 5. Fallback including legacy phase if any incomplete item remains
+  for (const phase of phases) {
+    const first = phase.topics.find((t) => t.status !== 'Completed' && t.status !== 'Skipped');
+    if (first) return { phase, topic: first };
+  }
+
   return null;
 }
 
@@ -78,7 +189,10 @@ export function getMinutesByDate(state: AppState): Map<string, number> {
     add(log.date, log.durationMinutes);
   }
   for (const ev of state.calendarEvents) {
-    if (ev.completed && (ev.kind === 'Study Session' || ev.kind === 'DSA Practice' || ev.kind === 'SoPY Session')) {
+    if (
+      ev.completed &&
+      (ev.kind === 'Study Session' || ev.kind === 'DSA Practice' || ev.kind === 'SoPY Session')
+    ) {
       add(ev.date, ev.durationMinutes);
     }
   }
@@ -142,10 +256,14 @@ export function getCurrentStreak(state: AppState, today = getTodayStr()): number
   return streak;
 }
 
-export function getDsaStats(state: AppState) {
+export function getDsaStats(state: AppState, today = getTodayStr()) {
   const problems = state.dsaProblems;
   const solved = problems.filter((p) => p.status === 'Solved');
-  const today = getTodayStr();
+  const weekStart = getStartOfWeek(today);
+  const weekEnd = addDays(weekStart, 6);
+  const solvedThisWeek = solved.filter(
+    (p) => p.dateSolved && p.dateSolved >= weekStart && p.dateSolved <= weekEnd,
+  ).length;
   const revisionDue = problems.filter(
     (p) => p.status === 'Revisit' || (p.revisionDate && p.revisionDate <= today),
   );
@@ -166,6 +284,8 @@ export function getDsaStats(state: AppState) {
   return {
     total: problems.length,
     target: state.profile.dsaTargetCount,
+    weeklyTarget: state.profile.dsaWeeklyTarget ?? 4,
+    solvedThisWeek,
     solvedCount: solved.length,
     attemptedCount: problems.filter((p) => p.status === 'Attempted').length,
     revisionCount: revisionDue.length,
@@ -173,10 +293,154 @@ export function getDsaStats(state: AppState) {
   };
 }
 
+export function getSopyMilestoneReadiness(state: AppState, milestone: SopyMilestone) {
+  const mTasks = state.sopyTasks.filter((t) => t.milestoneId === milestone.id);
+  const doneTasks = mTasks.filter((t) => t.column === 'Completed').length;
+  const checklistTotal = milestone.checklist.length;
+  const checklistDone = milestone.checklist.filter((c) => c.completed).length;
+
+  const taskStatusMap = new Map(state.sopyTasks.map((t) => [t.id, t]));
+  const topicMap = new Map<string, RoadmapTopic>();
+  for (const p of state.phases) {
+    for (const t of p.topics) topicMap.set(t.id, t);
+  }
+
+  // Linked learning topics come from task.linkedTopicIds + relatedPhaseId
+  const linkedTopicSet = new Set<string>();
+  for (const t of mTasks) {
+    for (const tid of t.linkedTopicIds ?? []) linkedTopicSet.add(tid);
+  }
+  const linkedTopics = Array.from(linkedTopicSet)
+    .map((id) => topicMap.get(id))
+    .filter((t): t is RoadmapTopic => Boolean(t));
+  const learningTopicsDone = linkedTopics.filter((t) => t.status === 'Completed').length;
+
+  const unmetPrereqMilestones = milestone.prerequisites.filter((code) => {
+    const pre = state.sopyMilestones.find((m) => m.code === code);
+    if (!pre) return false;
+    const preTasks = state.sopyTasks.filter((t) => t.milestoneId === pre.id);
+    const preChecksDone = pre.checklist.length > 0 && pre.checklist.every((c) => c.completed);
+    const preTasksDone = preTasks.length === 0 || preTasks.every((t) => t.column === 'Completed');
+    return !(preChecksDone && preTasksDone);
+  });
+
+  const blockingTaskIds = new Set<string>();
+  for (const t of mTasks) {
+    if (t.column === 'Completed') continue;
+    for (const depId of t.dependencies ?? []) {
+      const dep = taskStatusMap.get(depId);
+      if (dep && dep.column !== 'Completed') blockingTaskIds.add(depId);
+    }
+  }
+
+  // Engineering checklist AND all milestone issues must be complete — learning alone never marks milestone complete
+  const isCompleted =
+    checklistTotal > 0 &&
+    checklistDone === checklistTotal &&
+    (mTasks.length === 0 || doneTasks === mTasks.length);
+
+  return {
+    milestoneId: milestone.id,
+    issuesTotal: mTasks.length,
+    issuesDone: doneTasks,
+    checklistTotal,
+    checklistDone,
+    learningTopicsTotal: linkedTopics.length,
+    learningTopicsDone,
+    unmetPrereqMilestones,
+    blockingTaskCount: blockingTaskIds.size,
+    isCompleted,
+  };
+}
+
+export function getSopyNextAction(state: AppState): {
+  task: SopyTask;
+  milestone: SopyMilestone | undefined;
+  reason: string;
+} | null {
+  const candidates = state.sopyTasks.filter((t) => t.column !== 'Completed');
+  if (candidates.length === 0) return null;
+
+  const taskMap = new Map(state.sopyTasks.map((t) => [t.id, t]));
+  const topicMap = new Map<string, RoadmapTopic>();
+  for (const p of state.phases) {
+    for (const t of p.topics) topicMap.set(t.id, t);
+  }
+  const sopyStats = getSopyStats(state);
+  const activeMsId = sopyStats.activeMilestone?.id;
+
+  const milestoneOrder = new Map(state.sopyMilestones.map((m, i) => [m.id, i]));
+  const colRank: Record<SopyTask['column'], number> = {
+    'In Progress': 4,
+    Testing: 3,
+    'To Do': 2,
+    Backlog: 1,
+    Completed: 0,
+  };
+  const prioRank: Record<SopyTask['priority'], number> = {
+    Essential: 3,
+    Important: 2,
+    Advanced: 1,
+  };
+
+  const scored = candidates.map((t) => {
+    const deps = t.dependencies ?? [];
+    const depsClear = deps.every((did) => taskMap.get(did)?.column === 'Completed');
+    const linkedTopics = (t.linkedTopicIds ?? [])
+      .map((id) => topicMap.get(id))
+      .filter((top): top is RoadmapTopic => Boolean(top));
+    const readyTopics = linkedTopics.filter(
+      (top) => top.status === 'Completed' || top.status === 'In Progress' || top.status === 'Learning',
+    ).length;
+
+    const msIdx = milestoneOrder.get(t.milestoneId) ?? 99;
+    const score =
+      (depsClear ? 1000 : 0) +
+      (t.milestoneId === activeMsId ? 300 : 0) +
+      colRank[t.column] * 40 +
+      prioRank[t.priority] * 15 +
+      (linkedTopics.length > 0 && readyTopics > 0 ? 25 : 0) -
+      msIdx * 10;
+
+    return { task: t, depsClear, linkedTopics, readyTopics, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const best = scored[0];
+  const ms = state.sopyMilestones.find((m) => m.id === best.task.milestoneId);
+
+  const reasons: string[] = [];
+  if (ms) reasons.push(`active target ${ms.code}`);
+  if (best.depsClear) reasons.push('all issue dependencies clear');
+  else reasons.push('waiting on prerequisite issue');
+  if (best.task.column === 'In Progress' || best.task.column === 'Testing') {
+    reasons.push(`already in ${best.task.column}`);
+  } else {
+    reasons.push(`${best.task.priority} priority`);
+  }
+  if (best.linkedTopics.length > 0) {
+    reasons.push(`${best.readyTopics}/${best.linkedTopics.length} linked learning topics started/done`);
+  }
+
+  return {
+    task: best.task,
+    milestone: ms,
+    reason: reasons.join(' · '),
+  };
+}
+
 export function getSopyStats(state: AppState) {
   const milestones = state.sopyMilestones;
   const tasks = state.sopyTasks;
   const completedMilestones = milestones.filter((m) => {
+    const mTasks = tasks.filter((t) => t.milestoneId === m.id);
+    const checklistDone = m.checklist.length > 0 && m.checklist.every((c) => c.completed);
+    const tasksDone = mTasks.length === 0 || mTasks.every((t) => t.column === 'Completed');
+    return checklistDone && tasksDone;
+  }).length;
+
+  const coreMilestones = milestones.filter((m) => !m.isOptionalForRelease);
+  const coreCompletedMilestones = coreMilestones.filter((m) => {
     const mTasks = tasks.filter((t) => t.milestoneId === m.id);
     const checklistDone = m.checklist.length > 0 && m.checklist.every((c) => c.completed);
     const tasksDone = mTasks.length === 0 || mTasks.every((t) => t.column === 'Completed');
@@ -195,10 +459,60 @@ export function getSopyStats(state: AppState) {
   return {
     totalMilestones: milestones.length,
     completedMilestones,
+    coreMilestonesTotal: coreMilestones.length,
+    coreCompletedMilestones,
     activeMilestone,
     totalTasks: tasks.length,
     completedTasks,
     inProgressTasks: tasks.filter((t) => t.column === 'In Progress' || t.column === 'Testing').length,
+  };
+}
+
+export function getWeeklyReview(state: AppState, today = getTodayStr()) {
+  const weekStart = getStartOfWeek(today);
+  const weekEnd = addDays(weekStart, 6);
+
+  const topicsCompletedThisWeek: { phaseNumber: number; title: string }[] = [];
+  for (const p of state.phases) {
+    for (const t of p.topics) {
+      const day = t.completedAt?.slice(0, 10);
+      if (t.status === 'Completed' && day && day >= weekStart && day <= weekEnd) {
+        topicsCompletedThisWeek.push({ phaseNumber: p.phaseNumber, title: t.title });
+      }
+    }
+  }
+
+  const issuesCompletedThisWeek = state.sopyTasks.filter((t) => {
+    const day = t.completedAt?.slice(0, 10);
+    return t.column === 'Completed' && day && day >= weekStart && day <= weekEnd;
+  });
+
+  const dsaSolvedThisWeek = state.dsaProblems.filter(
+    (p) => p.status === 'Solved' && p.dateSolved && p.dateSolved >= weekStart && p.dateSolved <= weekEnd,
+  );
+
+  const trackedHours = getWeeklyStudyHours(state, today);
+
+  const blockedIssues = state.sopyTasks.filter((t) => {
+    if (t.column === 'Completed') return false;
+    return (t.dependencies ?? []).some(
+      (depId) => state.sopyTasks.find((x) => x.id === depId)?.column !== 'Completed',
+    );
+  });
+
+  const nextRec = getNextRecommendedTopic(state.phases, state.profile.lastActiveTopicId);
+  const nextSopy = getSopyNextAction(state);
+
+  return {
+    weekStart,
+    weekEnd,
+    topicsCompletedThisWeek,
+    issuesCompletedThisWeek,
+    dsaSolvedThisWeek,
+    trackedHours,
+    blockedIssues,
+    nextRec,
+    nextSopy,
   };
 }
 
@@ -237,4 +551,3 @@ export const CATEGORY_COLORS: Record<
     hex: '#fbbf24',
   },
 };
-

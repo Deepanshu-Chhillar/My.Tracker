@@ -391,7 +391,7 @@ export const DashboardView: React.FC<{ show?: boolean }> = ({ show = true }) => 
 
             <BlurText
               as="p"
-              text={`Master all 10 AI/ML phases, Striver’s A2Z Python sheet, and the SoPY coding agent in one local-first workspace.`}
+              text={`Master Phases 0–8 from Python & Applied AI to RAG, Agents, PyTorch & MLOps while shipping SoPY alongside Striver’s A2Z.`}
               trigger={show}
               delay={0.55}
               stagger={0.018}
@@ -650,7 +650,7 @@ export const DashboardView: React.FC<{ show?: boolean }> = ({ show = true }) => 
         {/* Core Tech Stack Strip */}
         <div className="frame relative pt-6 pb-24 md:pt-[3vw] md:pb-[9vw]">
           <TypeText
-            text="core engineering stack across phases 1–10 and sopy"
+            text="core engineering stack across phases 0–8 and sopy"
             className="text-[12px] text-dim md:text-[clamp(12px,0.92vw,17px)]"
           />
           <div className="mt-5 flex gap-4 overflow-hidden [mask-image:linear-gradient(90deg,black_55%,transparent_95%)] md:mt-[2vw] md:gap-[3.1vw]">
@@ -1126,11 +1126,13 @@ export const DashboardView: React.FC<{ show?: boolean }> = ({ show = true }) => 
                 </button>
               </div>
 
-              {/* Phase Pins (P1–P10) */}
+              {/* Phase Pins (P0–P8) */}
               <div className="glass rounded-[1.3em] px-[1.8em] pt-[1.6em] pb-[1.6em] flex flex-col justify-between">
-                <span className="font-mono text-[0.95em] text-dim">phases 1–10</span>
+                <span className="font-mono text-[0.95em] text-dim">phases 0–8</span>
                 <div className="my-[1.2em] grid grid-cols-5 gap-[0.55em]">
-                  {state.phases.map((p) => {
+                  {state.phases
+                    .filter((p) => p.id !== 'phase-legacy')
+                    .map((p) => {
                     const st = getPhaseStats(p);
                     const done = st.pct === 100;
                     const active = p.id === currentPhase?.id || st.completed > 0;

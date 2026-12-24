@@ -29,8 +29,15 @@ export type FriendNavSection =
 
 export type NavSection = PersonalNavSection | FriendNavSection;
 
-export type TopicStatus = 'Not Started' | 'Learning' | 'Practising' | 'Completed';
+export type TopicStatus =
+  | 'Not Started'
+  | 'In Progress'
+  | 'Learning'
+  | 'Practising'
+  | 'Completed'
+  | 'Skipped';
 export type TopicPriority = 'Essential' | 'Important' | 'Advanced';
+export type CurriculumTier = 'Core' | 'Optional';
 
 export interface ResourceLink {
   id: string;
@@ -46,8 +53,14 @@ export interface RoadmapTopic {
   status: TopicStatus;
   needsRevision?: boolean;
   priority: TopicPriority;
+  tier?: CurriculumTier;
   estimatedHours: number;
   prerequisites: string[]; // Topic IDs
+  linkedSopyMilestoneIds?: string[];
+  linkedSopyTaskIds?: string[];
+  linkedMathTopicIds?: string[];
+  isCustom?: boolean;
+  isLegacyPreserved?: boolean;
   notes: string;
   resources: ResourceLink[];
   practicalTask: string;
@@ -60,10 +73,14 @@ export interface RoadmapPhase {
   title: string;
   subtitle: string;
   goal: string;
+  estimatedDuration?: string;
+  jobRelevance?: string;
   hardwareNote?: string;
   technologies: string[];
   practicalAssignment: string;
   milestoneTitle: string;
+  linkedSopyMilestones?: string[];
+  prerequisites?: string[];
   completionCriteria: string[];
   isOptionalForInitialJob?: boolean;
   topics: RoadmapTopic[];
@@ -83,6 +100,7 @@ export interface MathTopic {
   status: MathStatus;
   estimatedHours: number;
   connectedPhaseId: string;
+  connectedTopicId?: string;
   connectedTopicLabel: string;
   whyItMatters: string;
   notes: string;
@@ -125,9 +143,15 @@ export interface SopyMilestone {
   code: string;
   title: string;
   description: string;
+  objective?: string;
+  relatedPhaseId?: string;
+  estimatedEffort?: string;
+  isOptionalForRelease?: boolean;
   prerequisites: string[];
   roadmapConnections: string[];
   deliverables: string[];
+  acceptanceCriteria?: string[];
+  resources?: ResourceLink[];
   checklist: SopyChecklistItem[];
 }
 
@@ -138,6 +162,12 @@ export interface SopyTask {
   description: string;
   column: SopyKanbanColumn;
   priority: TopicPriority;
+  estimatedHours?: number;
+  dependencies?: string[];
+  subtasks?: SopyChecklistItem[];
+  linkedTopicIds?: string[];
+  dueDate?: string;
+  testChecklist?: SopyChecklistItem[];
   acceptanceCriteria: string;
   notes: string;
   createdAt: string;
@@ -184,6 +214,8 @@ export interface PlannerTask {
   completed: boolean;
   postponedFrom?: string;
   linkedLabel?: string;
+  linkedTopicId?: string;
+  linkedSopyTaskId?: string;
   notes: string;
 }
 
@@ -225,6 +257,16 @@ export interface LibraryResource {
   createdAt: string;
 }
 
+export interface PortfolioReadinessItem {
+  id: string;
+  label: string;
+  description: string;
+  category: 'SoPY Demo' | 'Documentation' | 'Quality & Eval' | 'Applications & DSA';
+  completed: boolean;
+  evidenceUrl?: string;
+  notes?: string;
+}
+
 export interface UserProfile {
   name: string;
   degree: string;
@@ -238,7 +280,10 @@ export interface UserProfile {
   };
   weeklyStudyGoalHours: number;
   dsaTargetCount: number;
+  dsaWeeklyTarget?: number;
+  examMode?: boolean;
   pinnedPhaseId?: string;
+  lastActiveTopicId?: string;
 }
 
 export interface AppState {
@@ -254,6 +299,7 @@ export interface AppState {
   dailyPlans: Record<string, DailyPlan>;
   studyLogs: StudySessionLog[];
   resources: LibraryResource[];
+  portfolioReadiness?: PortfolioReadinessItem[];
 }
 
 /* ---------- Isolated Friend Workspace (Java + Cloud Career Track) ---------- */

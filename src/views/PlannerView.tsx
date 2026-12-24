@@ -1,14 +1,18 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRightCircle,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
+  GraduationCap,
   Plus,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { LearningCategory } from '../types';
-import { CATEGORY_COLORS } from '../utils/metrics';
+import { CATEGORY_COLORS, getDsaStats, getWeeklyReview } from '../utils/metrics';
 import { addDays, formatShortDate, getTodayStr } from '../utils/date';
 import {
   EmptyState,
@@ -30,15 +34,27 @@ export const PlannerView: React.FC = () => {
     updatePlannerTask,
     postponePlannerTask,
     deletePlannerTask,
+    applyDailyPlanPreset,
     addStudyLog,
     deleteStudyLog,
+    updateProfile,
     navigate,
     notify,
   } = useApp();
 
   const today = getTodayStr();
   const [selectedDate, setSelectedDate] = useState(today);
+  const [weeklyOpen, setWeeklyOpen] = useState(false);
   const plan = ensureDailyPlan(selectedDate);
+  const weeklyReview = useMemo(() => getWeeklyReview(state, selectedDate), [state, selectedDate]);
+  const dsaStats = useMemo(() => getDsaStats(state, selectedDate), [state, selectedDate]);
+  const topicPhaseLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of state.phases) {
+      for (const t of p.topics) map.set(t.id, p.id);
+    }
+    return map;
+  }, [state.phases]);
 
   const [taskTitle, setTaskTitle] = useState('');
   const [taskCat, setTaskCat] = useState<LearningCategory>('AI');
@@ -104,6 +120,52 @@ export const PlannerView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                applyDailyPlanPreset(selectedDate, 'balanced');
+                notify('Added 2.5h balanced block (40m Learn · 65m SoPY · 25m DSA · 20m Revision).');
+              }}
+              className={btnSecondaryClass}
+              title="40m Learning · 65m SoPY · 25m DSA · 20m Revision (editable)"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+              2.5h Balanced Block
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextExam = !state.profile.examMode;
+                if (nextExam) {
+                  applyDailyPlanPreset(selectedDate, 'exam');
+                  notify('Exam Mode enabled: lighter 75m preservation schedule added.');
+                } else {
+                  updateProfile({ examMode: false });
+                  notify('Exam Mode turned off.');
+                }
+              }}
+              className={`px-3 py-1.5 rounded-full text-xs border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                state.profile.examMode
+                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+              title="Toggle light college-exam workload without losing roadmap sequence"
+            >
+              <GraduationCap className="w-3.5 h-3.5" />
+              {state.profile.examMode ? 'Exam Mode: On' : 'Exam Mode'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setWeeklyOpen((v) => !v)}
+              className={`px-3 py-1.5 rounded-full text-xs border cursor-pointer inline-flex items-center gap-1.5 ${
+                weeklyOpen
+                  ? 'bg-[var(--accent-muted)] border-[var(--accent-border)] text-[var(--accent)]'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              Weekly Review
+            </button>
             <button type="button" onClick={() => navigate('calendar')} className={btnSecondaryClass}>
               Calendar
             </button>
@@ -135,6 +197,112 @@ export const PlannerView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Weekly Review Summary (Collapsible, Derived Strictly from Saved State) */}
+      {weeklyOpen && (
+        <div className="px-5 sm:px-8 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/60">
+          <div className="max-w-[1360px] mx-auto space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-mono text-[var(--accent)] uppercase tracking-wider">
+                Weekly Review ({weeklyReview.weekStart} → {weeklyReview.weekEnd}) · Actual Saved Work
+              </div>
+              <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                Zero fabricated hours or artificial completion
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                <div className="text-[var(--text-muted)]">Topics Completed</div>
+                <div className="text-lg font-mono text-[var(--text-primary)] mt-0.5 tabular-nums">
+                  {weeklyReview.topicsCompletedThisWeek.length}
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                <div className="text-[var(--text-muted)]">SoPY Issues Done</div>
+                <div className="text-lg font-mono text-amber-300 mt-0.5 tabular-nums">
+                  {weeklyReview.issuesCompletedThisWeek.length}
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                <div className="text-[var(--text-muted)]">DSA Solved</div>
+                <div className="text-lg font-mono text-emerald-400 mt-0.5 tabular-nums">
+                  {weeklyReview.dsaSolvedThisWeek.length}/{dsaStats.weeklyTarget}
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                <div className="text-[var(--text-muted)]">Time Tracked</div>
+                <div className="text-lg font-mono text-[var(--accent)] mt-0.5 tabular-nums">
+                  {weeklyReview.trackedHours}h
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                <div className="text-[var(--text-muted)]">Current Blockers</div>
+                <div className="text-lg font-mono text-rose-300 mt-0.5 tabular-nums">
+                  {weeklyReview.blockedIssues.length}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1">
+              <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                <div className="font-mono text-[10px] uppercase text-[var(--text-muted)]">
+                  Suggested Next Week Priorities
+                </div>
+                {weeklyReview.nextRec && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate({
+                        section: 'roadmap',
+                        phaseId: weeklyReview.nextRec!.phase.id,
+                        topicId: weeklyReview.nextRec!.topic.id,
+                      })
+                    }
+                    className="block text-left text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer"
+                  >
+                    • Learn P{weeklyReview.nextRec.phase.phaseNumber}: {weeklyReview.nextRec.topic.title}
+                  </button>
+                )}
+                {weeklyReview.nextSopy && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate({
+                        section: 'sopy',
+                        milestoneId: weeklyReview.nextSopy!.milestone?.id,
+                      })
+                    }
+                    className="block text-left text-[var(--text-primary)] hover:text-amber-300 cursor-pointer"
+                  >
+                    • Build {weeklyReview.nextSopy.milestone?.code}: {weeklyReview.nextSopy.task.title}
+                  </button>
+                )}
+              </div>
+              <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                <div className="font-mono text-[10px] uppercase text-[var(--text-muted)] flex items-center gap-1.5">
+                  <AlertTriangle className="w-3 h-3 text-amber-400" />
+                  <span>Active SoPY Blockers</span>
+                </div>
+                {weeklyReview.blockedIssues.length === 0 ? (
+                  <p className="text-[var(--text-secondary)]">No dependency-blocked issues right now.</p>
+                ) : (
+                  weeklyReview.blockedIssues.slice(0, 3).map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => navigate({ section: 'sopy', milestoneId: b.milestoneId })}
+                      className="block text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate cursor-pointer"
+                    >
+                      • Blocked: {b.title}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Two-Pane Split Body */}
       <div className="flex-1 max-w-[1360px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12">
@@ -228,6 +396,30 @@ export const PlannerView: React.FC = () => {
                         >
                           {task.category}
                         </span>
+                        {task.linkedTopicId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate({
+                                section: 'roadmap',
+                                phaseId: topicPhaseLookup.get(task.linkedTopicId!),
+                                topicId: task.linkedTopicId,
+                              })
+                            }
+                            className="text-[10px] font-mono text-[var(--accent)] hover:underline cursor-pointer"
+                          >
+                            Roadmap →
+                          </button>
+                        )}
+                        {task.linkedSopyTaskId && (
+                          <button
+                            type="button"
+                            onClick={() => navigate('sopy')}
+                            className="text-[10px] font-mono text-amber-300 hover:underline cursor-pointer"
+                          >
+                            SoPY →
+                          </button>
+                        )}
                         {task.postponedFrom && (
                           <span className="text-[10px] font-mono text-amber-400">
                             Postponed from {task.postponedFrom}

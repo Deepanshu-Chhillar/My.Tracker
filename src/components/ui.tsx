@@ -68,6 +68,10 @@ export const StatusBadge: React.FC<{ status: TopicStatus }> = ({ status }) => {
       wrap: 'bg-white/[0.04] text-[var(--text-secondary)] border-[var(--border-subtle)]',
       dot: 'bg-[var(--text-muted)]',
     },
+    'In Progress': {
+      wrap: 'bg-[#60b0d6]/12 text-[#60b0d6] border-[#60b0d6]/30',
+      dot: 'bg-[#60b0d6]',
+    },
     Learning: {
       wrap: 'bg-[#60b0d6]/12 text-[#60b0d6] border-[#60b0d6]/30',
       dot: 'bg-[#60b0d6]',
@@ -80,8 +84,12 @@ export const StatusBadge: React.FC<{ status: TopicStatus }> = ({ status }) => {
       wrap: 'bg-[#c8ff4d]/12 text-[#c8ff4d] border-[#c8ff4d]/35',
       dot: 'bg-[#c8ff4d]',
     },
+    Skipped: {
+      wrap: 'bg-white/[0.03] text-[var(--text-muted)] border-dashed border-[var(--border-strong)]',
+      dot: 'bg-[var(--text-muted)]',
+    },
   };
-  const s = styles[status];
+  const s = styles[status] ?? styles['Not Started'];
   return (
     <span
       className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-mono rounded-full border ${s.wrap}`}

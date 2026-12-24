@@ -294,7 +294,7 @@ export const CommandPalette: React.FC<{
       { id: 'nav-dash', title: 'Go to Dashboard', subtitle: 'Overview · Priorities & Progress', icon: <LayoutDashboard className="w-3.5 h-3.5" />, target: 'dashboard' },
       { id: 'nav-cal', title: 'Go to Calendar', subtitle: 'Overview · Study sessions & deadlines', icon: <CalendarDays className="w-3.5 h-3.5" />, target: 'calendar' },
       { id: 'nav-plan', title: 'Go to Daily Planner', subtitle: 'Overview · Today’s targets & session logs', icon: <CheckSquare className="w-3.5 h-3.5" />, target: 'planner' },
-      { id: 'nav-road', title: 'Go to AI/ML Roadmap', subtitle: 'Learning · 10 Phases & topics', icon: <MapIcon className="w-3.5 h-3.5" />, target: 'roadmap' },
+      { id: 'nav-road', title: 'Go to AI/ML Roadmap', subtitle: 'Learning · Phases 0–8 & connected SoPY', icon: <MapIcon className="w-3.5 h-3.5" />, target: 'roadmap' },
       { id: 'nav-math', title: 'Go to Mathematics Track', subtitle: 'Learning · Linear algebra, calculus & probability', icon: <Sigma className="w-3.5 h-3.5" />, target: 'math' },
       { id: 'nav-dsa', title: 'Go to DSA Tracker', subtitle: 'Learning · Striver A2Z (Python)', icon: <Code2 className="w-3.5 h-3.5" />, target: 'dsa' },
       { id: 'nav-res', title: 'Go to Resources', subtitle: 'Learning · Docs, courses & papers', icon: <BookOpen className="w-3.5 h-3.5" />, target: 'resources' },

@@ -37,7 +37,7 @@ export const MathView: React.FC = () => {
 
   const [newTitle, setNewTitle] = useState('');
   const [newCat, setNewCat] = useState<MathTopic['category']>('Linear Algebra');
-  const [newPhaseId, setNewPhaseId] = useState('phase-5');
+  const [newPhaseId, setNewPhaseId] = useState('phase-4');
   const [newWhy, setNewWhy] = useState('');
 
   const doneCount = state.mathTopics.filter(
@@ -182,7 +182,13 @@ export const MathView: React.FC = () => {
                   <td className="py-3 px-3">
                     <button
                       type="button"
-                      onClick={() => navigate({ section: 'roadmap', phaseId: item.connectedPhaseId })}
+                      onClick={() =>
+                        navigate({
+                          section: 'roadmap',
+                          phaseId: item.connectedPhaseId,
+                          topicId: item.connectedTopicId,
+                        })
+                      }
                       className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline cursor-pointer text-left"
                     >
                       <span>{item.connectedTopicLabel}</span>

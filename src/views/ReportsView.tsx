@@ -21,25 +21,37 @@ export const ReportsView: React.FC = () => {
   const currentPhase = getCurrentPhase(state);
   const weeklyHours = getWeeklyStudyHours(state, today);
   const streak = getCurrentStreak(state, today);
-  const dsa = getDsaStats(state);
+  const dsa = getDsaStats(state, today);
   const sopy = getSopyStats(state);
   const mathDone = state.mathTopics.filter(
     (m) => m.status === 'Completed' || m.status === 'Already Known',
   ).length;
+  const readiness = state.portfolioReadiness ?? [];
+  const readinessDone = readiness.filter((r) => r.completed).length;
 
   const markdownReport = useMemo(() => {
     const phaseLines = state.phases
       .map((p) => {
         const st = getPhaseStats(p);
-        return `- Phase ${p.phaseNumber} (${p.title}): ${st.completed}/${st.total} topics (${st.pct}%) · ${st.completedHours}h/${st.totalHours}h`;
+        return `- Phase ${p.phaseNumber} (${p.title}): ${st.completed}/${st.total} completed${
+          st.skipped > 0 ? `, ${st.skipped} skipped` : ''
+        } (${st.pct}%) · ${st.completedHours}h/${st.totalHours}h`;
       })
       .join('\n');
 
     const milestoneLines = state.sopyMilestones
       .map((m) => {
         const done = m.checklist.filter((c) => c.completed).length;
-        return `- ${m.code}: ${m.title} (${done}/${m.checklist.length} checklist items)`;
+        const mTasks = state.sopyTasks.filter((t) => t.milestoneId === m.id);
+        const doneTasks = mTasks.filter((t) => t.column === 'Completed').length;
+        return `- ${m.code}: ${m.title} (${done}/${m.checklist.length} checks · ${doneTasks}/${mTasks.length} issues)${
+          m.isOptionalForRelease ? ' [v2 Optional]' : ''
+        }`;
       })
+      .join('\n');
+
+    const readinessLines = readiness
+      .map((r) => `- [${r.completed ? 'x' : ' '}] ${r.label}`)
       .join('\n');
 
     return `# AI/ML Engineering & SoPY Progress Report (${today})
@@ -47,20 +59,26 @@ export const ReportsView: React.FC = () => {
 ## Executive Summary
 - **Background:** ${state.profile.degree}
 - **Target Role:** ${state.profile.targetRole}
-- **Overall Roadmap:** ${overall.completed}/${overall.total} topics (${overall.pct}%) — ${overall.completedHours}h / ${overall.totalHours}h
+- **Overall Roadmap (Phases 0–8):** ${overall.completed}/${overall.total} completed (${overall.pct}%)${
+      overall.skipped > 0 ? ` · ${overall.skipped} skipped` : ''
+    } — ${overall.completedHours}h / ${overall.totalHours}h
 - **Active Phase:** ${currentPhase ? `Phase ${currentPhase.phaseNumber} — ${currentPhase.title}` : 'Complete'}
 - **Weekly Study Time:** ${weeklyHours}h / ${state.profile.weeklyStudyGoalHours}h goal (${streak}d streak)
-- **Mathematics Track:** ${mathDone}/${state.mathTopics.length} covered
-- **DSA (Striver A2Z Python):** ${dsa.solvedCount}/${dsa.target} solved (E:${dsa.byDifficulty.Easy.solved} M:${dsa.byDifficulty.Medium.solved} H:${dsa.byDifficulty.Hard.solved})
-- **SoPY Project:** ${sopy.completedMilestones}/${sopy.totalMilestones} milestones · ${sopy.completedTasks}/${sopy.totalTasks} Kanban tasks done
+- **Mathematics Track (Synced):** ${mathDone}/${state.mathTopics.length} covered
+- **DSA (Striver A2Z Python):** ${dsa.solvedCount}/${dsa.target} solved (${dsa.solvedThisWeek}/${dsa.weeklyTarget} this week · E:${dsa.byDifficulty.Easy.solved} M:${dsa.byDifficulty.Medium.solved} H:${dsa.byDifficulty.Hard.solved})
+- **SoPY Project (v1 Release Core S0–S11):** ${sopy.coreCompletedMilestones}/${sopy.coreMilestonesTotal} core milestones · ${sopy.completedTasks}/${sopy.totalTasks} Kanban issues done
+- **Portfolio Evidence Readiness:** ${readinessDone}/${readiness.length} criteria verified
 
 ## Roadmap Phases
 ${phaseLines}
 
 ## SoPY Milestones
 ${milestoneLines}
+
+## Portfolio & Application Readiness Evidence
+${readinessLines}
 `;
-  }, [state, today, overall, currentPhase, weeklyHours, streak, mathDone, dsa, sopy]);
+  }, [state, today, overall, currentPhase, weeklyHours, streak, mathDone, dsa, sopy, readiness, readinessDone]);
 
   const handleCopy = async () => {
     try {
